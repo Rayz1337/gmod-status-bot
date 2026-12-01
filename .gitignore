@@ -1,0 +1,10 @@
+# Окружение и секреты
+.env
+.venv/
+
+# Логи и кэш Python
+bot.log
+bot.log.*
+__pycache__/
+*.py[cod]
+.pytest_cache/

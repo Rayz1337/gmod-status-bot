@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    discord_token: str
+    server_host: str
+    server_port: int
+    update_interval: int
+    live_status_interval: int
+    query_timeout: float
+    status_channel_id: int | None
+    live_status_channel_id: int | None
+    guild_id: int | None
+
+    @property
+    def server_address(self) -> str:
+        return f"{self.server_host}:{self.server_port}"
+
+
+def _parse_optional_int(value: str | None, name: str) -> int | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    try:
+        return int(stripped)
+    except ValueError as exc:
+        raise ValueError(f"Переменная {name} должна быть целым числом, получено: {value!r}") from exc
+
+
+def _parse_interval(value: str | None, default: int, name: str) -> int:
+    raw = (value or str(default)).strip() or str(default)
+    try:
+        return max(15, int(raw))
+    except ValueError as exc:
+        raise ValueError(f"Некорректный {name}: {raw!r}") from exc
+
+
+def load_config(env_path: Path | None = None, *, require_token: bool = True) -> BotConfig:
+    load_dotenv(dotenv_path=env_path or (BASE_DIR / ".env"))
+
+    token = os.getenv("DISCORD_TOKEN", "").strip()
+    if require_token and (not token or token == "PUT_YOUR_DISCORD_BOT_TOKEN_HERE"):
+        raise ValueError(
+            "Не указан DISCORD_TOKEN. Откройте файл .env и вставьте токен вашего Discord-бота."
+        )
+
+    host = os.getenv("GMOD_SERVER_HOST", "46.174.54.203").strip() or "46.174.54.203"
+    port_raw = os.getenv("GMOD_SERVER_PORT", "27015").strip() or "27015"
+    try:
+        port = int(port_raw)
+    except ValueError as exc:
+        raise ValueError(f"Некорректный GMOD_SERVER_PORT: {port_raw!r}") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"GMOD_SERVER_PORT должен быть от 1 до 65535, получено: {port}")
+
+    update_interval = _parse_interval(os.getenv("UPDATE_INTERVAL"), 60, "UPDATE_INTERVAL")
+    live_status_interval = _parse_interval(
+        os.getenv("LIVE_STATUS_INTERVAL"), 300, "LIVE_STATUS_INTERVAL"
+    )
+
+    timeout_raw = os.getenv("QUERY_TIMEOUT", "5.0").strip() or "5.0"
+    try:
+        query_timeout = max(1.0, float(timeout_raw))
+    except ValueError as exc:
+        raise ValueError(f"Некорректный QUERY_TIMEOUT: {timeout_raw!r}") from exc
+
+    status_channel_id = _parse_optional_int(os.getenv("STATUS_CHANNEL_ID"), "STATUS_CHANNEL_ID")
+    live_status_channel_id = _parse_optional_int(
+        os.getenv("LIVE_STATUS_CHANNEL_ID"), "LIVE_STATUS_CHANNEL_ID"
+    )
+    guild_id = _parse_optional_int(os.getenv("GUILD_ID"), "GUILD_ID")
+
+    return BotConfig(
+        discord_token=token,
+        server_host=host,
+        server_port=port,
+        update_interval=update_interval,
+        live_status_interval=live_status_interval,
+        query_timeout=query_timeout,
+        status_channel_id=status_channel_id,
+        live_status_channel_id=live_status_channel_id,
+        guild_id=guild_id,
+    )

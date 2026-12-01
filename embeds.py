@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import discord
+
+from gmod_query import ServerStatus, clean_server_name, format_duration, format_hms
+
+
+EMBED_COLOR = discord.Color(0xFFA000)
+OFFLINE_COLOR = discord.Color.red()
+LOGO_ATTACHMENT_URL = "attachment://logo.png"
+RANK_BADGES = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
+MAX_PLAYERS_IN_EMBED = 35
+
+
+def build_presence_text(status: ServerStatus) -> str:
+    if not status.online:
+        return "Сервер оффлайн | WayZer's Role Play | Быстрая загрузка"
+    return f"{status.player_count} / {status.max_players} | WayZer's Role Play | Быстрая загрузка"
+
+
+def build_status_embed(
+    status: ServerStatus,
+    *,
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+) -> discord.Embed:
+    now = datetime.now(timezone.utc)
+    if not status.online:
+        embed = discord.Embed(
+            title="Сервер Garry's Mod недоступен",
+            description=status.error or "Не удалось получить ответ от сервера.",
+            color=OFFLINE_COLOR,
+            timestamp=now,
+        )
+        embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
+        if icon_url:
+            embed.set_thumbnail(url=icon_url)
+            embed.set_footer(text="Запрошено", icon_url=icon_url)
+        else:
+            embed.set_footer(text="Запрошено")
+        return embed
+
+    lines = [
+        f"📈 **Текущий онлайн:** `{status.player_count} / {status.max_players}`",
+        "",
+        "🏆 **Топ-10 активных сессий**",
+    ]
+
+    top_players = status.players[:10]
+    if top_players:
+        for idx, player in enumerate(top_players):
+            badge = RANK_BADGES[idx]
+            safe_name = discord.utils.escape_markdown(player.name)
+            duration_str = format_hms(player.duration_seconds)
+            lines.append(f"{badge} **{safe_name}** - *{duration_str}*")
+    elif status.player_count == 0:
+        lines.append("*Сейчас на сервере нет игроков.*")
+    else:
+        lines.append("*Список игроков временно недоступен.*")
+
+    embed = discord.Embed(
+        title=clean_server_name(status.server_name),
+        description="\n".join(lines),
+        color=EMBED_COLOR,
+        timestamp=now,
+    )
+    if icon_url:
+        embed.set_thumbnail(url=icon_url)
+        embed.set_footer(text="Запрошено", icon_url=icon_url)
+    else:
+        embed.set_footer(text="Запрошено")
+    return embed
+
+
+def build_live_status_embed(
+    status: ServerStatus,
+    *,
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+) -> discord.Embed:
+    now = datetime.now(timezone.utc)
+    if not status.online:
+        embed = discord.Embed(
+            title="Сервер Garry's Mod недоступен",
+            description=f"**Статус:** Оффлайн\n`{status.address}`",
+            color=OFFLINE_COLOR,
+            timestamp=now,
+        )
+    else:
+        embed = discord.Embed(
+            title=clean_server_name(status.server_name),
+            description=f"**Онлайн:** `{status.player_count} / {status.max_players}`",
+            color=EMBED_COLOR,
+            timestamp=now,
+        )
+
+    if icon_url:
+        embed.set_author(name="Мониторинг сервера", icon_url=icon_url)
+    else:
+        embed.set_author(name="Мониторинг сервера")
+    embed.set_footer(text="Обновлено")
+    return embed
+
+
+def build_players_embed(
+    status: ServerStatus,
+    *,
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+) -> discord.Embed:
+    now = datetime.now(timezone.utc)
+    if not status.online:
+        embed = discord.Embed(
+            title="Сервер Garry's Mod недоступен",
+            description=status.error or "Не удалось получить список игроков.",
+            color=OFFLINE_COLOR,
+            timestamp=now,
+        )
+        embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
+        if icon_url:
+            embed.set_footer(text="Запрошено", icon_url=icon_url)
+        else:
+            embed.set_footer(text="Запрошено")
+        return embed
+
+    lines: list[str] = []
+    for idx, player in enumerate(status.players[:MAX_PLAYERS_IN_EMBED], start=1):
+        duration_str = format_duration(player.duration_seconds)
+        safe_name = discord.utils.escape_markdown(player.name)
+        lines.append(f"`{idx:>2}.` **{safe_name}** — `{duration_str}`")
+
+    if not lines:
+        if status.player_count == 0:
+            description = "Сейчас на сервере никого нет."
+        else:
+            description = (
+                f"На сервере **{status.player_count}/{status.max_players}** игроков, "
+                "но сервер не вернул поимённый список."
+            )
+    else:
+        description = "\n".join(lines)
+        remaining = len(status.players) - len(lines)
+        if remaining > 0:
+            description += f"\n\n*...и ещё {remaining} игроков*"
+
+    embed = discord.Embed(
+        title=f"👥 Игроки на сервере ({status.player_count}/{status.max_players})",
+        description=description[:4096],
+        color=EMBED_COLOR,
+        timestamp=now,
+    )
+    embed.add_field(name="Сервер", value=clean_server_name(status.server_name), inline=False)
+    embed.add_field(name="Карта", value=f"`{status.map_name}`", inline=True)
+    embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
+    if icon_url:
+        embed.set_thumbnail(url=icon_url)
+        embed.set_footer(text="Запрошено", icon_url=icon_url)
+    else:
+        embed.set_footer(text="Запрошено")
+    return embed
