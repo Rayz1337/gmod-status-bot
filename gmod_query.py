@@ -54,7 +54,7 @@ def clean_server_name(name: str) -> str:
 async def fetch_server_status(
     host: str,
     port: int,
-    timeout: float = 5.0,  # noqa: ASYNC109
+    timeout: float = 5.0,
     include_players: bool = False,
 ) -> ServerStatus:
     address_tuple = (host, port)

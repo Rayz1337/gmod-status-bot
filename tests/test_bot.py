@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -103,7 +104,7 @@ def test_load_config_invalid_values(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         load_config(env_path=env_file, require_token=False)
 
 
-async def test_fetch_server_status_online_with_players() -> None:
+def test_fetch_server_status_online_with_players() -> None:
     fake_info = SimpleNamespace(
         server_name="Test GMod RP",
         map_name="rp_bangclaw",
@@ -124,7 +125,9 @@ async def test_fetch_server_status_online_with_players() -> None:
         patch("gmod_query.a2s.ainfo", new=AsyncMock(return_value=fake_info)),
         patch("gmod_query.a2s.aplayers", new=AsyncMock(return_value=fake_players)),
     ):
-        status = await fetch_server_status("46.174.54.203", 27015, timeout=3.0, include_players=True)
+        status = asyncio.run(
+            fetch_server_status("46.174.54.203", 27015, timeout=3.0, include_players=True)
+        )
 
     assert status.online is True
     assert status.server_name == "Test GMod RP"
@@ -134,22 +137,22 @@ async def test_fetch_server_status_online_with_players() -> None:
     assert [p.name for p in status.players] == ["Bob", "Alice", "Подключается..."]
 
 
-async def test_fetch_server_status_errors_return_offline() -> None:
+def test_fetch_server_status_errors_return_offline() -> None:
     with patch("gmod_query.a2s.ainfo", new=AsyncMock(side_effect=TimeoutError())):
-        status = await fetch_server_status("46.174.54.203", 27015, timeout=1.0)
+        status = asyncio.run(fetch_server_status("46.174.54.203", 27015, timeout=1.0))
 
     assert status.online is False
     assert status.address == "46.174.54.203:27015"
     assert status.error is not None
 
     with patch("gmod_query.a2s.ainfo", new=AsyncMock(side_effect=OSError("unreachable"))):
-        net_status = await fetch_server_status("46.174.54.203", 27015, timeout=1.0)
+        net_status = asyncio.run(fetch_server_status("46.174.54.203", 27015, timeout=1.0))
 
     assert net_status.online is False
     assert "Сетевая ошибка" in (net_status.error or "")
 
 
-async def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
+def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
     fake_info = SimpleNamespace(
         server_name="Test GMod RP",
         map_name="rp_bangclaw",
@@ -165,7 +168,7 @@ async def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
         patch("gmod_query.a2s.ainfo", new=AsyncMock(return_value=fake_info)),
         patch("gmod_query.a2s.aplayers", new=AsyncMock(side_effect=RuntimeError("rate limited"))),
     ):
-        status = await fetch_server_status("46.174.54.203", 27015, include_players=True)
+        status = asyncio.run(fetch_server_status("46.174.54.203", 27015, include_players=True))
 
     assert status.online is True
     assert status.player_count == 5
@@ -226,7 +229,7 @@ def test_bot_registers_slash_commands() -> None:
     assert command_names == {"online", "players"}
 
 
-async def test_upsert_channel_message_creates_then_edits() -> None:
+def test_upsert_channel_message_creates_then_edits() -> None:
     bot = GModStatusBot(_make_config(status_channel_id=12345))
     sent_msg = SimpleNamespace(id=999)
     existing_msg = MagicMock()
@@ -241,7 +244,7 @@ async def test_upsert_channel_message_creates_then_edits() -> None:
             yield None
 
     channel.history = empty_history
-    bot.get_channel = MagicMock(return_value=channel)  # type: ignore[method-assign]
+    bot.get_channel = MagicMock(return_value=channel)
 
     embed = build_live_status_embed(
         ServerStatus(
@@ -254,11 +257,11 @@ async def test_upsert_channel_message_creates_then_edits() -> None:
         icon_url=None,
     )
 
-    msg_id = await bot._upsert_channel_message(12345, None, embed, None)
+    msg_id = asyncio.run(bot._upsert_channel_message(12345, None, embed, None))
     assert msg_id == 999
     channel.send.assert_awaited_once()
 
-    msg_id_after = await bot._upsert_channel_message(12345, msg_id, embed, None)
+    msg_id_after = asyncio.run(bot._upsert_channel_message(12345, msg_id, embed, None))
     assert msg_id_after == 999
     channel.fetch_message.assert_awaited_once_with(999)
     existing_msg.edit.assert_awaited_once()
