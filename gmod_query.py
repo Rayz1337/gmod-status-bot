@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 
 import a2s
@@ -55,7 +54,7 @@ def clean_server_name(name: str) -> str:
 async def fetch_server_status(
     host: str,
     port: int,
-    timeout: float = 5.0,
+    timeout: float = 5.0,  # noqa: ASYNC109
     include_players: bool = False,
 ) -> ServerStatus:
     address_tuple = (host, port)
@@ -63,7 +62,7 @@ async def fetch_server_status(
 
     try:
         info = await a2s.ainfo(address_tuple, timeout=timeout)
-    except (asyncio.TimeoutError, TimeoutError):
+    except TimeoutError:
         return ServerStatus(
             online=False,
             address=address_str,

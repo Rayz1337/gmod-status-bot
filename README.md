@@ -38,12 +38,18 @@ gmod_status_bot/
 │   └── logo.png          # Иконка сервера для Embed-карточек
 ├── tests/
 │   └── test_bot.py       # Unit-тесты (pytest)
+├── .github/
+│   └── workflows/
+│       └── ci.yml        # GitHub Actions (lint + test matrix)
 ├── bot.py                # Точка входа, slash-команды и фоновые циклы
 ├── config.py             # Загрузка и валидация переменных окружения
 ├── embeds.py             # Сборка Embed-карточек и статуса активности бота
 ├── gmod_query.py         # Асинхронный клиент опроса Garry's Mod (A2S)
 ├── check_server.py       # Скрипт быстрой проверки опроса сервера без Discord
-├── requirements.txt      # Зафиксированные зависимости проекта
+├── pyproject.toml        # Конфигурация ruff, mypy, pytest и coverage
+├── requirements.txt      # Основные зависимости проекта
+├── requirements-dev.txt  # Зависимости для разработки (линтеры, тесты, pre-commit)
+├── .pre-commit-config.yaml # Локальные pre-commit хуки
 ├── .env.example          # Шаблон конфигурации
 └── .gitignore            # Исключения для Git (.env, .venv, логи и кэш)
 ```
@@ -110,8 +116,44 @@ GUILD_ID=
 
 ---
 
-## 🧪 Тестирование
+## 🧪 Разработка, линтеры, тесты и pre-commit
+
+### Установка dev-зависимостей
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\pip.exe install -r requirements-dev.txt
 ```
+
+### Локальные проверки
+
+```powershell
+# Линтинг и проверка форматирования (Ruff)
+.\.venv\Scripts\ruff.exe check .
+.\.venv\Scripts\ruff.exe format --check .
+
+# Статическая проверка типов (Mypy)
+.\.venv\Scripts\mypy.exe
+
+# Тесты с отчётом о покрытии (без реальных сетевых запросов)
+.\.venv\Scripts\python.exe -m pytest -v --cov --cov-report=term-missing
+```
+
+### Pre-commit хуки
+
+Установите хуки один раз, чтобы `ruff`, `mypy` и базовые проверки файлов запускались автоматически перед каждым коммитом:
+
+```powershell
+.\.venv\Scripts\pre-commit.exe install
+```
+
+Запустить все хуки вручную по всему репозиторию:
+
+```powershell
+.\.venv\Scripts\pre-commit.exe run --all-files
+```
+
+### GitHub Actions CI
+
+При каждом `push` и `pull_request` в ветку `main` workflow [.github/workflows/ci.yml](.github/workflows/ci.yml) автоматически выполняет:
+- **Job `lint`**: `ruff check .`, `ruff format --check .`, `mypy`.
+- **Job `test`**: `pytest -v --cov --cov-report=term-missing` на матрице Python `3.11`, `3.12` и `3.13`.

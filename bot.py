@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import logging
-from logging.handlers import RotatingFileHandler
 import sys
+from logging.handlers import RotatingFileHandler
 
 import discord
 from discord.ext import commands, tasks
@@ -49,9 +49,7 @@ class PlayersRefreshView(discord.ui.View):
         emoji="🔄",
         custom_id="gmod:refresh_players",
     )
-    async def refresh_players(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
+    async def refresh_players(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer()
         status = await self.bot.query_server(include_players=True)
         logo_file, icon_url = _get_logo_file()
@@ -124,7 +122,9 @@ class GModStatusBot(commands.Bot):
             guild = discord.Object(id=self.config.guild_id)
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
-            logger.info("Синхронизировано %d slash-команд для guild=%s", len(synced), self.config.guild_id)
+            logger.info(
+                "Синхронизировано %d slash-команд для guild=%s", len(synced), self.config.guild_id
+            )
         else:
             synced = await self.tree.sync()
             logger.info("Синхронизировано %d глобальных slash-команд", len(synced))
@@ -201,9 +201,7 @@ class GModStatusBot(commands.Bot):
                     type=discord.ActivityType.watching,
                     name=presence_text,
                 )
-                discord_status = (
-                    discord.Status.online if status.online else discord.Status.dnd
-                )
+                discord_status = discord.Status.online if status.online else discord.Status.dnd
                 await self.change_presence(status=discord_status, activity=activity)
                 self._last_presence_text = presence_text
 

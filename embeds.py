@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import discord
 
@@ -25,7 +25,7 @@ def build_status_embed(
     *,
     icon_url: str | None = LOGO_ATTACHMENT_URL,
 ) -> discord.Embed:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if not status.online:
         embed = discord.Embed(
             title="Сервер Garry's Mod недоступен",
@@ -78,7 +78,7 @@ def build_live_status_embed(
     *,
     icon_url: str | None = LOGO_ATTACHMENT_URL,
 ) -> discord.Embed:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if not status.online:
         embed = discord.Embed(
             title="Сервер Garry's Mod недоступен",
@@ -107,7 +107,7 @@ def build_players_embed(
     *,
     icon_url: str | None = LOGO_ATTACHMENT_URL,
 ) -> discord.Embed:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if not status.online:
         embed = discord.Embed(
             title="Сервер Garry's Mod недоступен",

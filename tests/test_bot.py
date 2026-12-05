@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
 import pytest
 
 from bot import GModStatusBot
@@ -25,6 +25,24 @@ from gmod_query import (
 )
 
 
+def _make_config(
+    *,
+    status_channel_id: int | None = None,
+    live_status_channel_id: int | None = None,
+) -> BotConfig:
+    return BotConfig(
+        discord_token="dummy-token",
+        server_host="46.174.54.203",
+        server_port=27015,
+        update_interval=60,
+        live_status_interval=300,
+        query_timeout=5.0,
+        status_channel_id=status_channel_id,
+        live_status_channel_id=live_status_channel_id,
+        guild_id=None,
+    )
+
+
 def test_format_duration_and_hms() -> None:
     assert format_duration(45) == "45с"
     assert format_duration(125) == "2м"
@@ -32,13 +50,26 @@ def test_format_duration_and_hms() -> None:
     assert format_duration(-5) == "0с"
     assert format_hms(3 * 3600 + 18 * 60 + 30) == "03:18:30"
     assert format_hms(21 * 60 + 9) == "00:21:09"
-    assert clean_server_name("📌 WayZer's Role Play | Быстрая загрузка 🎮") == "WayZer's Role Play | Быстрая загрузка"
+    assert (
+        clean_server_name("📌 WayZer's Role Play | Быстрая загрузка 🎮")
+        == "WayZer's Role Play | Быстрая загрузка"
+    )
+    assert clean_server_name("  📌🎮  ") == "📌🎮"
 
 
-def test_load_config_defaults_and_token_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
-    monkeypatch.delenv("GMOD_SERVER_HOST", raising=False)
-    monkeypatch.delenv("GMOD_SERVER_PORT", raising=False)
+def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "DISCORD_TOKEN",
+        "GMOD_SERVER_HOST",
+        "GMOD_SERVER_PORT",
+        "UPDATE_INTERVAL",
+        "LIVE_STATUS_INTERVAL",
+        "QUERY_TIMEOUT",
+        "STATUS_CHANNEL_ID",
+        "LIVE_STATUS_CHANNEL_ID",
+        "GUILD_ID",
+    ):
+        monkeypatch.delenv(key, raising=False)
 
     env_file = tmp_path / ".env"
     env_file.write_text("DISCORD_TOKEN=PUT_YOUR_DISCORD_BOT_TOKEN_HERE\n", encoding="utf-8")
@@ -54,12 +85,30 @@ def test_load_config_defaults_and_token_validation(tmp_path: Path, monkeypatch: 
     assert cfg.live_status_channel_id is None
 
 
-def test_fetch_server_status_online_with_players() -> None:
+def test_load_config_invalid_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_file = tmp_path / ".env"
+
+    monkeypatch.setenv("GMOD_SERVER_PORT", "99999")
+    with pytest.raises(ValueError, match="GMOD_SERVER_PORT"):
+        load_config(env_path=env_file, require_token=False)
+
+    monkeypatch.setenv("GMOD_SERVER_PORT", "27015")
+    monkeypatch.setenv("UPDATE_INTERVAL", "abc")
+    with pytest.raises(ValueError, match="UPDATE_INTERVAL"):
+        load_config(env_path=env_file, require_token=False)
+
+    monkeypatch.setenv("UPDATE_INTERVAL", "60")
+    monkeypatch.setenv("STATUS_CHANNEL_ID", "not_an_int")
+    with pytest.raises(ValueError, match="STATUS_CHANNEL_ID"):
+        load_config(env_path=env_file, require_token=False)
+
+
+async def test_fetch_server_status_online_with_players() -> None:
     fake_info = SimpleNamespace(
         server_name="Test GMod RP",
         map_name="rp_bangclaw",
         game="DarkRP",
-        player_count=2,
+        player_count=3,
         max_players=128,
         bot_count=0,
         ping=0.025,
@@ -67,6 +116,7 @@ def test_fetch_server_status_online_with_players() -> None:
     )
     fake_players = [
         SimpleNamespace(name="Alice", score=10, duration=120.0),
+        SimpleNamespace(name="", score=0, duration=30.0),
         SimpleNamespace(name="Bob", score=5, duration=600.0),
     ]
 
@@ -74,28 +124,32 @@ def test_fetch_server_status_online_with_players() -> None:
         patch("gmod_query.a2s.ainfo", new=AsyncMock(return_value=fake_info)),
         patch("gmod_query.a2s.aplayers", new=AsyncMock(return_value=fake_players)),
     ):
-        status = asyncio.run(
-            fetch_server_status("46.174.54.203", 27015, timeout=3.0, include_players=True)
-        )
+        status = await fetch_server_status("46.174.54.203", 27015, timeout=3.0, include_players=True)
 
     assert status.online is True
     assert status.server_name == "Test GMod RP"
-    assert status.player_count == 2
+    assert status.player_count == 3
     assert status.max_players == 128
     assert status.ping_ms == 25
-    assert [p.name for p in status.players] == ["Bob", "Alice"]
+    assert [p.name for p in status.players] == ["Bob", "Alice", "Подключается..."]
 
 
-def test_fetch_server_status_timeout_returns_offline() -> None:
-    with patch("gmod_query.a2s.ainfo", new=AsyncMock(side_effect=asyncio.TimeoutError())):
-        status = asyncio.run(fetch_server_status("46.174.54.203", 27015, timeout=1.0))
+async def test_fetch_server_status_errors_return_offline() -> None:
+    with patch("gmod_query.a2s.ainfo", new=AsyncMock(side_effect=TimeoutError())):
+        status = await fetch_server_status("46.174.54.203", 27015, timeout=1.0)
 
     assert status.online is False
     assert status.address == "46.174.54.203:27015"
     assert status.error is not None
 
+    with patch("gmod_query.a2s.ainfo", new=AsyncMock(side_effect=OSError("unreachable"))):
+        net_status = await fetch_server_status("46.174.54.203", 27015, timeout=1.0)
 
-def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
+    assert net_status.online is False
+    assert "Сетевая ошибка" in (net_status.error or "")
+
+
+async def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
     fake_info = SimpleNamespace(
         server_name="Test GMod RP",
         map_name="rp_bangclaw",
@@ -111,9 +165,7 @@ def test_fetch_server_status_keeps_online_if_aplayers_fails() -> None:
         patch("gmod_query.a2s.ainfo", new=AsyncMock(return_value=fake_info)),
         patch("gmod_query.a2s.aplayers", new=AsyncMock(side_effect=RuntimeError("rate limited"))),
     ):
-        status = asyncio.run(
-            fetch_server_status("46.174.54.203", 27015, include_players=True)
-        )
+        status = await fetch_server_status("46.174.54.203", 27015, include_players=True)
 
     assert status.online is True
     assert status.player_count == 5
@@ -169,17 +221,44 @@ def test_embeds_and_presence_formatting() -> None:
 
 
 def test_bot_registers_slash_commands() -> None:
-    cfg = BotConfig(
-        discord_token="dummy-token",
-        server_host="46.174.54.203",
-        server_port=27015,
-        update_interval=60,
-        live_status_interval=300,
-        query_timeout=5.0,
-        status_channel_id=None,
-        live_status_channel_id=None,
-        guild_id=None,
-    )
-    bot = GModStatusBot(cfg)
+    bot = GModStatusBot(_make_config())
     command_names = {cmd.name for cmd in bot.tree.get_commands()}
     assert command_names == {"online", "players"}
+
+
+async def test_upsert_channel_message_creates_then_edits() -> None:
+    bot = GModStatusBot(_make_config(status_channel_id=12345))
+    sent_msg = SimpleNamespace(id=999)
+    existing_msg = MagicMock()
+    existing_msg.edit = AsyncMock()
+
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock(return_value=sent_msg)
+    channel.fetch_message = AsyncMock(return_value=existing_msg)
+
+    async def empty_history(limit: int = 20):
+        if False:
+            yield None
+
+    channel.history = empty_history
+    bot.get_channel = MagicMock(return_value=channel)  # type: ignore[method-assign]
+
+    embed = build_live_status_embed(
+        ServerStatus(
+            online=True,
+            address="46.174.54.203:27015",
+            server_name="Test",
+            player_count=1,
+            max_players=10,
+        ),
+        icon_url=None,
+    )
+
+    msg_id = await bot._upsert_channel_message(12345, None, embed, None)
+    assert msg_id == 999
+    channel.send.assert_awaited_once()
+
+    msg_id_after = await bot._upsert_channel_message(12345, msg_id, embed, None)
+    assert msg_id_after == 999
+    channel.fetch_message.assert_awaited_once_with(999)
+    existing_msg.edit.assert_awaited_once()
