@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 
 import discord
@@ -15,11 +18,13 @@ from embeds import (
     build_presence_text,
     build_status_embed,
 )
-from gmod_query import fetch_server_status
+from gmod_query import ServerStatus, fetch_server_status
 
 
 LOG_FILE = BASE_DIR / "bot.log"
 LOGO_PATH = BASE_DIR / "assets" / "logo.png"
+REFRESH_COOLDOWN_SECONDS = 10.0
+QUERY_CACHE_TTL_SECONDS = 10.0
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,6 +47,14 @@ class PlayersRefreshView(discord.ui.View):
     def __init__(self, bot: GModStatusBot) -> None:
         super().__init__(timeout=None)
         self.bot = bot
+        self._cooldowns: dict[int, float] = {}
+
+    def _prune_cooldowns(self, now: float) -> None:
+        if len(self._cooldowns) <= 200:
+            return
+        expired = [k for k, ts in self._cooldowns.items() if (now - ts) >= REFRESH_COOLDOWN_SECONDS]
+        for key in expired:
+            del self._cooldowns[key]
 
     @discord.ui.button(
         label="Обновить список",
@@ -50,6 +63,20 @@ class PlayersRefreshView(discord.ui.View):
         custom_id="gmod:refresh_players",
     )
     async def refresh_players(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        now = time.monotonic()
+        cooldown_key = interaction.message.id if interaction.message else interaction.user.id
+        last_refresh = self._cooldowns.get(cooldown_key)
+        if last_refresh is not None and (now - last_refresh) < REFRESH_COOLDOWN_SECONDS:
+            remaining = max(1, math.ceil(REFRESH_COOLDOWN_SECONDS - (now - last_refresh)))
+            await interaction.response.send_message(
+                f"⏳ Подождите {remaining} сек. перед следующим обновлением списка.",
+                ephemeral=True,
+            )
+            return
+
+        self._prune_cooldowns(now)
+        self._cooldowns[cooldown_key] = now
+
         await interaction.response.defer()
         status = await self.bot.query_server(include_players=True)
         logo_file, icon_url = _get_logo_file()
@@ -68,15 +95,39 @@ class GModStatusBot(commands.Bot):
         self.config = config
         self._last_presence_text: str | None = None
         self._live_status_message_id: int | None = None
+        self._players_query_lock = asyncio.Lock()
+        self._players_cache: tuple[float, ServerStatus] | None = None
         self._register_commands()
 
-    async def query_server(self, *, include_players: bool = False):
-        return await fetch_server_status(
-            host=self.config.server_host,
-            port=self.config.server_port,
-            timeout=self.config.query_timeout,
-            include_players=include_players,
-        )
+    async def query_server(self, *, include_players: bool = False) -> ServerStatus:
+        if not include_players:
+            return await fetch_server_status(
+                host=self.config.server_host,
+                port=self.config.server_port,
+                timeout=self.config.query_timeout,
+                include_players=False,
+            )
+
+        now = time.monotonic()
+        if self._players_cache is not None and (now - self._players_cache[0]) < QUERY_CACHE_TTL_SECONDS:
+            return self._players_cache[1]
+
+        async with self._players_query_lock:
+            now = time.monotonic()
+            if (
+                self._players_cache is not None
+                and (now - self._players_cache[0]) < QUERY_CACHE_TTL_SECONDS
+            ):
+                return self._players_cache[1]
+
+            status = await fetch_server_status(
+                host=self.config.server_host,
+                port=self.config.server_port,
+                timeout=self.config.query_timeout,
+                include_players=True,
+            )
+            self._players_cache = (time.monotonic(), status)
+            return status
 
     def _register_commands(self) -> None:
         @self.tree.command(

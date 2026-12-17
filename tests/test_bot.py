@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
-from bot import GModStatusBot
+from bot import GModStatusBot, PlayersRefreshView
 from config import BotConfig, load_config
 from embeds import (
     build_live_status_embed,
@@ -313,3 +313,84 @@ def test_upsert_skips_slash_command_replies_and_status_loop_only_updates_presenc
     asyncio.run(bot.status_update_loop.coro(bot))
     bot.change_presence.assert_awaited_once()
     bot._upsert_channel_message.assert_not_awaited()
+
+
+def test_query_server_caches_and_coalesces_concurrent_player_queries() -> None:
+    bot = GModStatusBot(_make_config())
+    fake_status = ServerStatus(
+        online=True,
+        address="46.174.54.203:27015",
+        server_name="Test",
+        player_count=5,
+        max_players=128,
+    )
+
+    async def slow_fetch(*args, **kwargs):
+        await asyncio.sleep(0.02)
+        return fake_status
+
+    with patch("bot.fetch_server_status", side_effect=slow_fetch) as mock_fetch:
+        async def run_both():
+            r1, r2 = await asyncio.gather(
+                bot.query_server(include_players=True),
+                bot.query_server(include_players=True),
+            )
+            r3 = await bot.query_server(include_players=True)
+            return r1, r2, r3
+
+        r1, r2, r3 = asyncio.run(run_both())
+
+    assert r1 == fake_status
+    assert r2 == fake_status
+    assert r3 == fake_status
+    assert mock_fetch.await_count == 1
+
+
+def test_players_refresh_button_enforces_cooldown() -> None:
+    bot = GModStatusBot(_make_config())
+    bot.query_server = AsyncMock(  # type: ignore[method-assign]
+        return_value=ServerStatus(
+            online=True,
+            address="46.174.54.203:27015",
+            server_name="Test",
+            player_count=2,
+            max_players=128,
+        )
+    )
+
+    async def run_clicks():
+        view = PlayersRefreshView(bot)
+        button = view.children[0]
+
+        def make_interaction():
+            inter = MagicMock()
+            inter.message = SimpleNamespace(id=55555)
+            inter.user = SimpleNamespace(id=111)
+            inter.response = MagicMock()
+            inter.response.defer = AsyncMock()
+            inter.response.send_message = AsyncMock()
+            inter.edit_original_response = AsyncMock()
+            return inter
+
+        with patch("bot.time.monotonic", side_effect=[100.0, 102.0, 111.0]):
+            first = make_interaction()
+            await view.refresh_players.callback(first, button)
+            first.response.defer.assert_awaited_once()
+            first.edit_original_response.assert_awaited_once()
+
+            second = make_interaction()
+            await view.refresh_players.callback(second, button)
+            second.response.defer.assert_not_awaited()
+            second.edit_original_response.assert_not_awaited()
+            second.response.send_message.assert_awaited_once()
+            msg = second.response.send_message.await_args.args[0]
+            assert "8 сек" in msg
+            assert second.response.send_message.await_args.kwargs["ephemeral"] is True
+
+            third = make_interaction()
+            await view.refresh_players.callback(third, button)
+            third.response.defer.assert_awaited_once()
+            third.edit_original_response.assert_awaited_once()
+
+    asyncio.run(run_clicks())
+    assert bot.query_server.await_count == 2
