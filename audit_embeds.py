@@ -204,3 +204,90 @@ def build_voice_move_embed(
     embed.add_field(name="Из", value=before_channel.mention, inline=True)
     embed.add_field(name="В", value=after_channel.mention, inline=True)
     return embed
+
+
+def build_member_timeout_embed(
+    member: discord.Member,
+    *,
+    timed_out_until: datetime | None,
+    moderator: discord.abc.User | None = None,
+    reason: str | None = None,
+) -> discord.Embed:
+    if timed_out_until is not None:
+        embed = discord.Embed(
+            title="⏳ Выдан таймаут",
+            color=AMBER_COLOR,
+            timestamp=datetime.now(UTC),
+        )
+        _set_member_author(embed, member)
+        embed.add_field(name="Участник", value=member.mention, inline=True)
+        embed.add_field(
+            name="Выдал",
+            value=moderator.mention if moderator is not None else "Неизвестно",
+            inline=True,
+        )
+        ts = int(timed_out_until.timestamp())
+        embed.add_field(name="До", value=f"<t:{ts}:f> (<t:{ts}:R>)", inline=True)
+    else:
+        embed = discord.Embed(
+            title="🔊 Таймаут снят",
+            color=GREEN_COLOR,
+            timestamp=datetime.now(UTC),
+        )
+        _set_member_author(embed, member)
+        embed.add_field(name="Участник", value=member.mention, inline=True)
+        embed.add_field(
+            name="Снял",
+            value=moderator.mention if moderator is not None else "Неизвестно",
+            inline=True,
+        )
+
+    if reason:
+        embed.add_field(name="Причина", value=truncate_field(reason), inline=False)
+    return embed
+
+
+def build_member_kick_embed(
+    member: discord.abc.User,
+    *,
+    moderator: discord.abc.User | None = None,
+    reason: str | None = None,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="👢 Кик с сервера",
+        color=AMBER_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, member)
+    embed.add_field(name="Участник", value=member.mention, inline=True)
+    embed.add_field(
+        name="Кикнул",
+        value=moderator.mention if moderator is not None else "Неизвестно",
+        inline=True,
+    )
+    if reason:
+        embed.add_field(name="Причина", value=truncate_field(reason), inline=False)
+    return embed
+
+
+def build_member_ban_embed(
+    user: discord.abc.User,
+    *,
+    moderator: discord.abc.User | None = None,
+    reason: str | None = None,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="🔨 Бан на сервере",
+        color=RED_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, user)
+    embed.add_field(name="Пользователь", value=user.mention, inline=True)
+    embed.add_field(
+        name="Забанил",
+        value=moderator.mention if moderator is not None else "Неизвестно",
+        inline=True,
+    )
+    if reason:
+        embed.add_field(name="Причина", value=truncate_field(reason), inline=False)
+    return embed

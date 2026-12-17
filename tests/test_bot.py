@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -9,7 +10,10 @@ import discord
 import pytest
 
 from audit_embeds import (
+    build_member_ban_embed,
+    build_member_kick_embed,
     build_member_roles_embed,
+    build_member_timeout_embed,
     build_message_delete_embed,
     build_message_edit_embed,
     build_role_delete_embed,
@@ -918,3 +922,87 @@ def test_commands_channel_restriction() -> None:
         other_guild.followup.send.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_moderation_audit_embeds_and_listeners() -> None:
+    mod = SimpleNamespace(id=50, mention="<@50>")
+    user = SimpleNamespace(
+        id=42,
+        bot=False,
+        display_name="Violator",
+        mention="<@42>",
+        display_avatar=SimpleNamespace(url="https://example.com/v.png"),
+    )
+    until = datetime.now(UTC) + timedelta(minutes=10)
+
+    to_embed = build_member_timeout_embed(
+        user,  # type: ignore[arg-type]
+        timed_out_until=until,
+        moderator=mod,  # type: ignore[arg-type]
+        reason="Флуд",
+    )
+    assert to_embed.title == "⏳ Выдан таймаут"
+    to_fields = {f.name: f.value for f in to_embed.fields}
+    assert to_fields["Выдал"] == "<@50>"
+    assert to_fields["Причина"] == "Флуд"
+    assert f"<t:{int(until.timestamp())}:f>" in to_fields["До"]
+
+    unto_embed = build_member_timeout_embed(
+        user,  # type: ignore[arg-type]
+        timed_out_until=None,
+        moderator=mod,  # type: ignore[arg-type]
+    )
+    assert unto_embed.title == "🔊 Таймаут снят"
+    assert {f.name: f.value for f in unto_embed.fields}["Снял"] == "<@50>"
+
+    kick_embed = build_member_kick_embed(user, moderator=mod, reason="Нарушение")  # type: ignore[arg-type]
+    assert kick_embed.title == "👢 Кик с сервера"
+    assert {f.name: f.value for f in kick_embed.fields}["Кикнул"] == "<@50>"
+
+    ban_embed = build_member_ban_embed(user, moderator=mod, reason="Читы")  # type: ignore[arg-type]
+    assert ban_embed.title == "🔨 Бан на сервере"
+    assert {f.name: f.value for f in ban_embed.fields}["Забанил"] == "<@50>"
+
+    bot = GModStatusBot(_make_config(log_channel_id=1295805998333952050, guild_id=1))
+    sent_embeds: list[discord.Embed] = []
+
+    async def fake_send(guild, embed):
+        sent_embeds.append(embed)
+
+    bot._send_log_embed = fake_send  # type: ignore[method-assign]
+    guild = SimpleNamespace(id=1)
+
+    async def run_mod_events():
+        bot._find_audit_entry = AsyncMock(return_value=(mod, "Спам"))  # type: ignore[method-assign]
+        m_before = SimpleNamespace(
+            guild=guild, id=42, display_name="Violator", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/v.png"),
+            roles=[], timed_out_until=None,
+        )
+        m_after = SimpleNamespace(
+            guild=guild, id=42, display_name="Violator", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/v.png"),
+            roles=[], timed_out_until=until,
+        )
+        await bot.on_member_update(m_before, m_after)  # type: ignore[arg-type]
+        await bot.on_member_update(m_after, m_before)  # type: ignore[arg-type]
+
+        # Normal leave (no kick audit entry) must NOT send kick log
+        bot._find_audit_entry = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        await bot.on_member_remove(m_before)  # type: ignore[arg-type]
+
+        # Actual kick (kick audit entry found)
+        bot._find_audit_entry = AsyncMock(return_value=(mod, "Оскорбления"))  # type: ignore[method-assign]
+        await bot.on_member_remove(m_before)  # type: ignore[arg-type]
+
+        # Ban
+        bot._find_audit_entry = AsyncMock(return_value=(mod, "Читы"))  # type: ignore[method-assign]
+        await bot.on_member_ban(guild, user)  # type: ignore[arg-type]
+
+    asyncio.run(run_mod_events())
+    assert [e.title for e in sent_embeds] == [
+        "⏳ Выдан таймаут",
+        "🔊 Таймаут снят",
+        "👢 Кик с сервера",
+        "🔨 Бан на сервере",
+    ]
