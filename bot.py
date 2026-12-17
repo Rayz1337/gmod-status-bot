@@ -95,7 +95,7 @@ class GModStatusBot(commands.Bot):
 
         @self.tree.command(
             name="players",
-            description="Показать список игроков на сервере Garry's Mod",
+            description="Показать список всех игроков на сервере Garry's Mod",
         )
         async def players_cmd(interaction: discord.Interaction) -> None:
             await interaction.response.defer()
