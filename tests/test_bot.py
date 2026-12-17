@@ -58,6 +58,7 @@ def _make_config(
     vk_channel_id: int | None = None,
     vk_ping_everyone: bool = True,
     guild_id: int | None = None,
+    promo_allowed_user_ids: tuple[int, ...] = (),
 ) -> BotConfig:
     return BotConfig(
         discord_token="dummy-token",
@@ -75,6 +76,7 @@ def _make_config(
         vk_channel_id=vk_channel_id,
         vk_ping_everyone=vk_ping_everyone,
         guild_id=guild_id,
+        promo_allowed_user_ids=promo_allowed_user_ids,
     )
 
 
@@ -112,6 +114,7 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "VK_POLL_INTERVAL",
         "GUILD_ID",
         "EXTRA_GUILD_IDS",
+        "PROMO_ALLOWED_USER_IDS",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -798,7 +801,7 @@ def test_promo_embed_and_command_execution() -> None:
     assert "`darkrp.wayzer.ru`" in fields["🔗 Подключение"]
     assert "https://vk.cc/ap7VYk" in fields["🔗 Подключение"]
 
-    bot = GModStatusBot(_make_config())
+    bot = GModStatusBot(_make_config(promo_allowed_user_ids=(204908521240657920, 1024133665506218024)))
     promo_cmd = bot.tree.get_command("promo")
     assert promo_cmd is not None
 
@@ -806,7 +809,30 @@ def test_promo_embed_and_command_execution() -> None:
     channel.id = 883275946092793877
     channel.send = AsyncMock()
 
+    unauthorized = MagicMock(spec=discord.Member)
+    unauthorized.id = 999999
+    unauthorized.guild_permissions = SimpleNamespace(manage_guild=True, administrator=True)
+    inter_denied = MagicMock()
+    inter_denied.user = unauthorized
+    inter_denied.channel = channel
+    inter_denied.response = MagicMock()
+    inter_denied.response.send_message = AsyncMock()
+
+    asyncio.run(
+        promo_cmd.callback(
+            inter_denied,
+            "macan3",
+            discord.app_commands.Choice(name="Кейсы", value="кейсов"),
+            3,
+            "до среды",
+        )
+    )
+    inter_denied.response.send_message.assert_awaited_once()
+    assert "нет доступа" in inter_denied.response.send_message.await_args.args[0]
+    channel.send.assert_not_awaited()
+
     admin = MagicMock(spec=discord.Member)
+    admin.id = 1024133665506218024
     admin.guild_permissions = SimpleNamespace(manage_guild=True, administrator=False)
 
     interaction = MagicMock()

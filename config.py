@@ -30,6 +30,7 @@ class BotConfig:
     vk_ping_everyone: bool = True
     vk_poll_interval: int = 60
     extra_guild_ids: tuple[int, ...] = ()
+    promo_allowed_user_ids: tuple[int, ...] = ()
 
     @property
     def server_address(self) -> str:
@@ -120,6 +121,9 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
     vk_poll_interval = _parse_interval(os.getenv("VK_POLL_INTERVAL"), 60, "VK_POLL_INTERVAL")
     guild_id = _parse_optional_int(os.getenv("GUILD_ID"), "GUILD_ID")
     extra_guild_ids = _parse_int_list(os.getenv("EXTRA_GUILD_IDS"), "EXTRA_GUILD_IDS")
+    promo_allowed_user_ids = _parse_int_list(
+        os.getenv("PROMO_ALLOWED_USER_IDS"), "PROMO_ALLOWED_USER_IDS"
+    )
 
     return BotConfig(
         discord_token=token,
@@ -140,4 +144,5 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         vk_poll_interval=vk_poll_interval,
         guild_id=guild_id,
         extra_guild_ids=extra_guild_ids,
+        promo_allowed_user_ids=promo_allowed_user_ids,
     )

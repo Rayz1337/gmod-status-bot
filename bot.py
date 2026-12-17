@@ -296,7 +296,15 @@ class GModStatusBot(commands.Bot):
             ping_everyone: bool = True,
         ) -> None:
             member = interaction.user
-            if isinstance(member, discord.Member) and not (
+            allowed_ids = self.config.promo_allowed_user_ids
+            if allowed_ids:
+                if member.id not in allowed_ids:
+                    await interaction.response.send_message(
+                        "❌ У вас нет доступа к команде `/promo`.",
+                        ephemeral=True,
+                    )
+                    return
+            elif isinstance(member, discord.Member) and not (
                 member.guild_permissions.manage_guild or member.guild_permissions.administrator
             ):
                 await interaction.response.send_message(
