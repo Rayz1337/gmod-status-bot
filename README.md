@@ -92,6 +92,7 @@ VK_POLL_INTERVAL=60
 GUILD_ID=
 EXTRA_GUILD_IDS=
 PROMO_ALLOWED_USER_IDS=
+COMMANDS_CHANNEL_ID=
 ```
 
 - `LIVE_STATUS_CHANNEL_ID` — ID канала для компактного автообновляемого лайв-статуса раз в 5 минут.
@@ -100,6 +101,7 @@ PROMO_ALLOWED_USER_IDS=
 - `VK_TOKEN`, `VK_DOMAIN`, `VK_CHANNEL_ID` — сервисный ключ VK, домен группы (`rpwayzer`) и ID канала для публикации новых постов (при `VK_PING_EVERYONE=true` добавляет `@everyone`, требуются права `Mention Everyone`).
 - `GUILD_ID` — ID основного Discord-сервера; `EXTRA_GUILD_IDS` — дополнительные серверы (через запятую) для синхронизации slash-команд.
 - `PROMO_ALLOWED_USER_IDS` — ID пользователей через запятую, которым разрешено использовать `/promo` (видимость в меню `/` дополнительно настраивается в *Настройки сервера → Интеграции → бот → `/promo`*).
+- `COMMANDS_CHANNEL_ID` — ID канала (например, `#🤖┃бот`), в котором на основном сервере `GUILD_ID` разрешены команды `/online` и `/players`.
 
 ---
 

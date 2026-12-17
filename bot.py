@@ -223,12 +223,28 @@ class GModStatusBot(commands.Bot):
             self._players_cache = (time.monotonic(), status)
             return status
 
+    async def _ensure_commands_channel(self, interaction: discord.Interaction) -> bool:
+        allowed_ch_id = self.config.commands_channel_id
+        if not allowed_ch_id:
+            return True
+        if self.config.guild_id and interaction.guild_id != self.config.guild_id:
+            return True
+        if interaction.channel_id == allowed_ch_id:
+            return True
+        await interaction.response.send_message(
+            f"❌ Используйте эту команду в канале <#{allowed_ch_id}>.",
+            ephemeral=True,
+        )
+        return False
+
     def _register_commands(self) -> None:
         @self.tree.command(
             name="online",
             description="Показать текущий онлайн и топ-10 активных сессий Garry's Mod",
         )
         async def online_cmd(interaction: discord.Interaction) -> None:
+            if not await self._ensure_commands_channel(interaction):
+                return
             await interaction.response.defer()
             status = await self.query_server(include_players=True)
             logo_file, icon_url = _get_logo_file()
@@ -243,6 +259,8 @@ class GModStatusBot(commands.Bot):
             description="Показать список всех игроков на сервере Garry's Mod",
         )
         async def players_cmd(interaction: discord.Interaction) -> None:
+            if not await self._ensure_commands_channel(interaction):
+                return
             await interaction.response.defer()
             status = await self.query_server(include_players=True)
             logo_file, icon_url = _get_logo_file()

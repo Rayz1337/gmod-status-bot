@@ -59,6 +59,7 @@ def _make_config(
     vk_ping_everyone: bool = True,
     guild_id: int | None = None,
     promo_allowed_user_ids: tuple[int, ...] = (),
+    commands_channel_id: int | None = None,
 ) -> BotConfig:
     return BotConfig(
         discord_token="dummy-token",
@@ -77,6 +78,7 @@ def _make_config(
         vk_ping_everyone=vk_ping_everyone,
         guild_id=guild_id,
         promo_allowed_user_ids=promo_allowed_user_ids,
+        commands_channel_id=commands_channel_id,
     )
 
 
@@ -115,6 +117,7 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "GUILD_ID",
         "EXTRA_GUILD_IDS",
         "PROMO_ALLOWED_USER_IDS",
+        "COMMANDS_CHANNEL_ID",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -861,3 +864,57 @@ def test_promo_embed_and_command_execution() -> None:
     assert send_kwargs["embed"].fields[1].value == "`macan3`"
     assert send_kwargs["embed"].fields[3].value == "до среды"
     interaction.followup.send.assert_awaited_once()
+
+
+def test_commands_channel_restriction() -> None:
+    bot = GModStatusBot(
+        _make_config(guild_id=275515018282532865, commands_channel_id=885846042711564288)
+    )
+    bot.query_server = AsyncMock(  # type: ignore[method-assign]
+        return_value=ServerStatus(
+            online=True,
+            address="46.174.54.203:27015",
+            server_name="Test",
+            player_count=5,
+            max_players=128,
+        )
+    )
+    online_cmd = bot.tree.get_command("online")
+    assert online_cmd is not None
+
+    async def run():
+        wrong_ch = MagicMock()
+        wrong_ch.guild_id = 275515018282532865
+        wrong_ch.channel_id = 921449980072456232
+        wrong_ch.response = MagicMock()
+        wrong_ch.response.send_message = AsyncMock()
+        wrong_ch.response.defer = AsyncMock()
+        await online_cmd.callback(wrong_ch)
+        wrong_ch.response.defer.assert_not_awaited()
+        wrong_ch.response.send_message.assert_awaited_once()
+        assert "<#885846042711564288>" in wrong_ch.response.send_message.await_args.args[0]
+        assert wrong_ch.response.send_message.await_args.kwargs["ephemeral"] is True
+
+        right_ch = MagicMock()
+        right_ch.guild_id = 275515018282532865
+        right_ch.channel_id = 885846042711564288
+        right_ch.response = MagicMock()
+        right_ch.response.defer = AsyncMock()
+        right_ch.followup = MagicMock()
+        right_ch.followup.send = AsyncMock()
+        await online_cmd.callback(right_ch)
+        right_ch.response.defer.assert_awaited_once()
+        right_ch.followup.send.assert_awaited_once()
+
+        other_guild = MagicMock()
+        other_guild.guild_id = 1024135387238629496
+        other_guild.channel_id = 1583110708563021935
+        other_guild.response = MagicMock()
+        other_guild.response.defer = AsyncMock()
+        other_guild.followup = MagicMock()
+        other_guild.followup.send = AsyncMock()
+        await online_cmd.callback(other_guild)
+        other_guild.response.defer.assert_awaited_once()
+        other_guild.followup.send.assert_awaited_once()
+
+    asyncio.run(run())

@@ -31,6 +31,7 @@ class BotConfig:
     vk_poll_interval: int = 60
     extra_guild_ids: tuple[int, ...] = ()
     promo_allowed_user_ids: tuple[int, ...] = ()
+    commands_channel_id: int | None = None
 
     @property
     def server_address(self) -> str:
@@ -124,6 +125,9 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
     promo_allowed_user_ids = _parse_int_list(
         os.getenv("PROMO_ALLOWED_USER_IDS"), "PROMO_ALLOWED_USER_IDS"
     )
+    commands_channel_id = _parse_optional_int(
+        os.getenv("COMMANDS_CHANNEL_ID"), "COMMANDS_CHANNEL_ID"
+    )
 
     return BotConfig(
         discord_token=token,
@@ -145,4 +149,5 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         guild_id=guild_id,
         extra_guild_ids=extra_guild_ids,
         promo_allowed_user_ids=promo_allowed_user_ids,
+        commands_channel_id=commands_channel_id,
     )
