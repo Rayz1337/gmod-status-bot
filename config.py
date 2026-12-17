@@ -24,6 +24,11 @@ class BotConfig:
     log_channel_id: int | None = None
     rules_channel_id: int | None = None
     rules_role_id: int | None = None
+    vk_token: str = ""
+    vk_domain: str = "rpwayzer"
+    vk_channel_id: int | None = None
+    vk_ping_everyone: bool = True
+    vk_poll_interval: int = 60
 
     @property
     def server_address(self) -> str:
@@ -48,6 +53,12 @@ def _parse_interval(value: str | None, default: int, name: str) -> int:
         return max(15, int(raw))
     except ValueError as exc:
         raise ValueError(f"Некорректный {name}: {raw!r}") from exc
+
+
+def _parse_bool(value: str | None, default: bool) -> bool:
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "da", "да", "on"}
 
 
 def load_config(env_path: Path | None = None, *, require_token: bool = True) -> BotConfig:
@@ -86,6 +97,11 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
     log_channel_id = _parse_optional_int(os.getenv("LOG_CHANNEL_ID"), "LOG_CHANNEL_ID")
     rules_channel_id = _parse_optional_int(os.getenv("RULES_CHANNEL_ID"), "RULES_CHANNEL_ID")
     rules_role_id = _parse_optional_int(os.getenv("RULES_ROLE_ID"), "RULES_ROLE_ID")
+    vk_token = os.getenv("VK_TOKEN", "").strip()
+    vk_domain = os.getenv("VK_DOMAIN", "rpwayzer").strip() or "rpwayzer"
+    vk_channel_id = _parse_optional_int(os.getenv("VK_CHANNEL_ID"), "VK_CHANNEL_ID")
+    vk_ping_everyone = _parse_bool(os.getenv("VK_PING_EVERYONE"), True)
+    vk_poll_interval = _parse_interval(os.getenv("VK_POLL_INTERVAL"), 60, "VK_POLL_INTERVAL")
     guild_id = _parse_optional_int(os.getenv("GUILD_ID"), "GUILD_ID")
 
     return BotConfig(
@@ -100,5 +116,10 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         log_channel_id=log_channel_id,
         rules_channel_id=rules_channel_id,
         rules_role_id=rules_role_id,
+        vk_token=vk_token,
+        vk_domain=vk_domain,
+        vk_channel_id=vk_channel_id,
+        vk_ping_everyone=vk_ping_everyone,
+        vk_poll_interval=vk_poll_interval,
         guild_id=guild_id,
     )

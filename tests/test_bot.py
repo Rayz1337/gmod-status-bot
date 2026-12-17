@@ -27,6 +27,7 @@ from embeds import (
     build_presence_text,
     build_rules_notify_embed,
     build_status_embed,
+    build_vk_post_embed,
 )
 from gmod_query import (
     ServerPlayer,
@@ -35,6 +36,13 @@ from gmod_query import (
     fetch_server_status,
     format_duration,
     format_hms,
+)
+from vk_feed import (
+    VkPost,
+    load_last_vk_post_id,
+    normalize_vk_text,
+    parse_vk_post,
+    save_last_vk_post_id,
 )
 
 
@@ -45,6 +53,9 @@ def _make_config(
     log_channel_id: int | None = None,
     rules_channel_id: int | None = None,
     rules_role_id: int | None = None,
+    vk_token: str = "",
+    vk_channel_id: int | None = None,
+    vk_ping_everyone: bool = True,
     guild_id: int | None = None,
 ) -> BotConfig:
     return BotConfig(
@@ -59,6 +70,9 @@ def _make_config(
         log_channel_id=log_channel_id,
         rules_channel_id=rules_channel_id,
         rules_role_id=rules_role_id,
+        vk_token=vk_token,
+        vk_channel_id=vk_channel_id,
+        vk_ping_everyone=vk_ping_everyone,
         guild_id=guild_id,
     )
 
@@ -90,6 +104,11 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "LOG_CHANNEL_ID",
         "RULES_CHANNEL_ID",
         "RULES_ROLE_ID",
+        "VK_TOKEN",
+        "VK_DOMAIN",
+        "VK_CHANNEL_ID",
+        "VK_PING_EVERYONE",
+        "VK_POLL_INTERVAL",
         "GUILD_ID",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -657,3 +676,73 @@ def test_rules_message_created_only_if_missing_and_toggles_role() -> None:
         assert inter2.response.send_message.await_args.kwargs["ephemeral"] is True
 
     asyncio.run(run_toggle())
+
+
+def test_vk_post_parsing_and_embed_and_state(tmp_path: Path) -> None:
+    assert (
+        normalize_vk_text("Привет [club139589297|WayZer] и [https://play.wayzer.ru/|сайт]")
+        == "Привет [WayZer](https://vk.com/club139589297) и [сайт](https://play.wayzer.ru/)"
+    )
+
+    raw_item = {
+        "id": 79365,
+        "owner_id": -139589297,
+        "date": 1796990441,
+        "text": "🎁 500₽ КАЖДОМУ!",
+        "attachments": [
+            {
+                "type": "photo",
+                "photo": {
+                    "sizes": [
+                        {"width": 100, "height": 100, "url": "https://img.example/small.jpg"},
+                        {"width": 1200, "height": 800, "url": "https://img.example/large.jpg"},
+                    ]
+                },
+            }
+        ],
+    }
+    post = parse_vk_post(raw_item)
+    assert post.post_id == 79365
+    assert post.url == "https://vk.com/wall-139589297_79365"
+    assert post.image_url == "https://img.example/large.jpg"
+
+    embed = build_vk_post_embed(post)
+    assert embed.title == "✨ Новая публикация ВКонтакте"
+    assert embed.url == "https://vk.com/wall-139589297_79365"
+    assert embed.description == "🎁 500₽ КАЖДОМУ!"
+    assert embed.image.url == "https://img.example/large.jpg"
+    assert embed.footer.text == "WayZer Feed"
+
+    state_file = tmp_path / "vk_state.json"
+    assert load_last_vk_post_id(state_file) is None
+    save_last_vk_post_id(state_file, 79365)
+    assert load_last_vk_post_id(state_file) == 79365
+
+
+def test_vk_feed_loop_seeds_first_run_then_posts_new(tmp_path: Path) -> None:
+    state_file = tmp_path / "vk_state.json"
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock()
+
+    p_old = VkPost(post_id=100, owner_id=-1, date=1700000000, text="Old", url="https://vk.com/wall-1_100")
+    p_new = VkPost(post_id=101, owner_id=-1, date=1700000100, text="New!", url="https://vk.com/wall-1_101")
+
+    with patch("bot.VK_STATE_FILE", state_file):
+        bot = GModStatusBot(
+            _make_config(vk_token="tok", vk_channel_id=883275946092793877, vk_ping_everyone=True)
+        )
+        bot.get_channel = MagicMock(return_value=channel)
+
+        with patch("bot.fetch_vk_posts", new=AsyncMock(return_value=[p_old])):
+            asyncio.run(bot.vk_feed_loop.coro(bot))
+        channel.send.assert_not_awaited()
+        assert load_last_vk_post_id(state_file) == 100
+
+        with patch("bot.fetch_vk_posts", new=AsyncMock(return_value=[p_new, p_old])):
+            asyncio.run(bot.vk_feed_loop.coro(bot))
+        channel.send.assert_awaited_once()
+        kwargs = channel.send.await_args.kwargs
+        assert kwargs["content"] == "@everyone"
+        assert kwargs["allowed_mentions"].everyone is True
+        assert kwargs["embed"].description == "New!"
+        assert load_last_vk_post_id(state_file) == 101

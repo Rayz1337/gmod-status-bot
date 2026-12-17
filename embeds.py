@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import discord
 
 from gmod_query import ServerStatus, clean_server_name, format_duration, format_hms
+from vk_feed import VkPost
 
 
 EMBED_COLOR = discord.Color(0xFFA000)
@@ -151,4 +152,29 @@ def build_rules_notify_embed(*, icon_url: str | None = LOGO_ATTACHMENT_URL) -> d
         embed.set_footer(text="WayZer Rules • Уведомления", icon_url=icon_url)
     else:
         embed.set_footer(text="WayZer Rules • Уведомления")
+    return embed
+
+
+def build_vk_post_embed(
+    post: VkPost,
+    *,
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+) -> discord.Embed:
+    description = post.text or "*Публикация без текста*"
+    if len(description) > 4096:
+        description = description[:4093] + "..."
+
+    embed = discord.Embed(
+        title="✨ Новая публикация ВКонтакте",
+        url=post.url,
+        description=description,
+        color=EMBED_COLOR,
+        timestamp=datetime.fromtimestamp(post.date, tz=UTC),
+    )
+    if post.image_url:
+        embed.set_image(url=post.image_url)
+    if icon_url:
+        embed.set_footer(text="WayZer Feed", icon_url=icon_url)
+    else:
+        embed.set_footer(text="WayZer Feed")
     return embed

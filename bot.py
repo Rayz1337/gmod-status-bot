@@ -29,12 +29,15 @@ from embeds import (
     build_presence_text,
     build_rules_notify_embed,
     build_status_embed,
+    build_vk_post_embed,
 )
 from gmod_query import ServerStatus, fetch_server_status
+from vk_feed import fetch_vk_posts, load_last_vk_post_id, save_last_vk_post_id
 
 
 LOG_FILE = BASE_DIR / "bot.log"
 LOGO_PATH = BASE_DIR / "assets" / "logo.png"
+VK_STATE_FILE = BASE_DIR / "vk_state.json"
 REFRESH_COOLDOWN_SECONDS = 10.0
 QUERY_CACHE_TTL_SECONDS = 10.0
 
@@ -177,6 +180,7 @@ class GModStatusBot(commands.Bot):
         self._players_cache: tuple[float, ServerStatus] | None = None
         self._voice_sessions: dict[tuple[int, int], float] = {}
         self._rules_message_checked = False
+        self._vk_last_post_id: int | None = load_last_vk_post_id(VK_STATE_FILE)
         self._register_commands()
 
     async def query_server(self, *, include_players: bool = False) -> ServerStatus:
@@ -273,6 +277,10 @@ class GModStatusBot(commands.Bot):
         if self.config.live_status_channel_id:
             self.live_status_loop.change_interval(seconds=self.config.live_status_interval)
             self.live_status_loop.start()
+
+        if self.config.vk_token and self.config.vk_channel_id:
+            self.vk_feed_loop.change_interval(seconds=self.config.vk_poll_interval)
+            self.vk_feed_loop.start()
 
     async def on_ready(self) -> None:
         now = time.monotonic()
@@ -570,6 +578,81 @@ class GModStatusBot(commands.Bot):
 
     @live_status_loop.before_loop
     async def before_live_status_loop(self) -> None:
+        await self.wait_until_ready()
+
+    @tasks.loop(seconds=60)
+    async def vk_feed_loop(self) -> None:
+        if not self.config.vk_token or not self.config.vk_channel_id:
+            return
+        try:
+            posts = await fetch_vk_posts(self.config.vk_domain, self.config.vk_token, count=5)
+        except Exception as exc:
+            logger.warning("Ошибка получения постов ВК (%s): %s", self.config.vk_domain, exc)
+            return
+
+        if not posts:
+            return
+
+        max_post_id = max(post.post_id for post in posts)
+        if self._vk_last_post_id is None:
+            self._vk_last_post_id = max_post_id
+            save_last_vk_post_id(VK_STATE_FILE, max_post_id)
+            logger.info(
+                "Инициализирован VK-парсер для %s (последний пост id=%d)",
+                self.config.vk_domain,
+                max_post_id,
+            )
+            return
+
+        new_posts = sorted(
+            (post for post in posts if post.post_id > self._vk_last_post_id),
+            key=lambda p: p.post_id,
+        )
+        if not new_posts:
+            return
+
+        channel_id = self.config.vk_channel_id
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(channel_id)
+            except discord.DiscordException as exc:
+                logger.warning("Не удалось получить канал ВК-новостей %s: %s", channel_id, exc)
+                return
+
+        if not isinstance(channel, discord.TextChannel):
+            logger.warning("Канал %s не является текстовым каналом.", channel_id)
+            return
+
+        content = "@everyone" if self.config.vk_ping_everyone else None
+        allowed_mentions = discord.AllowedMentions(everyone=self.config.vk_ping_everyone)
+
+        for post in new_posts:
+            logo_file, icon_url = _get_logo_file()
+            embed = build_vk_post_embed(post, icon_url=icon_url)
+            try:
+                if logo_file:
+                    await channel.send(
+                        content=content,
+                        embed=embed,
+                        file=logo_file,
+                        allowed_mentions=allowed_mentions,
+                    )
+                else:
+                    await channel.send(
+                        content=content,
+                        embed=embed,
+                        allowed_mentions=allowed_mentions,
+                    )
+                self._vk_last_post_id = post.post_id
+                save_last_vk_post_id(VK_STATE_FILE, post.post_id)
+                logger.info("Опубликован новый пост ВК id=%d в канал %s", post.post_id, channel_id)
+            except discord.DiscordException as exc:
+                logger.warning("Ошибка отправки поста ВК id=%d в %s: %s", post.post_id, channel_id, exc)
+                break
+
+    @vk_feed_loop.before_loop
+    async def before_vk_feed_loop(self) -> None:
         await self.wait_until_ready()
 
 

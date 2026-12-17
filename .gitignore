@@ -1,6 +1,7 @@
 # Окружение и секреты
 .env
 .venv/
+vk_state.json
 
 # Логи и кэш Python
 bot.log
