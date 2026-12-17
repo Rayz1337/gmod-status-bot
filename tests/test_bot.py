@@ -203,12 +203,14 @@ def test_embeds_and_presence_formatting() -> None:
     assert "🏆 **Топ-10 активных сессий**" in desc
     assert "🥇 **p.drilla** - *03:18:30*" in desc
     assert "4️⃣ **зезик** - *01:19:09*" in desc
-    assert status_embed.footer.text == "Запрошено"
+    assert status_embed.footer.text is None
+    assert status_embed.timestamp is None
     assert status_embed.thumbnail.url == "attachment://logo.png"
 
     players_embed = build_players_embed(online_status)
     assert "16/128" in (players_embed.title or "")
     assert "p.drilla" in (players_embed.description or "")
+    assert players_embed.footer.text is None
 
     live_embed = build_live_status_embed(online_status)
     assert live_embed.author.name == "Мониторинг сервера"

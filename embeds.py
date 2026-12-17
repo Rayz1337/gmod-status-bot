@@ -25,20 +25,15 @@ def build_status_embed(
     *,
     icon_url: str | None = LOGO_ATTACHMENT_URL,
 ) -> discord.Embed:
-    now = datetime.now(UTC)
     if not status.online:
         embed = discord.Embed(
             title="Сервер Garry's Mod недоступен",
             description=status.error or "Не удалось получить ответ от сервера.",
             color=OFFLINE_COLOR,
-            timestamp=now,
         )
         embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
         if icon_url:
             embed.set_thumbnail(url=icon_url)
-            embed.set_footer(text="Запрошено", icon_url=icon_url)
-        else:
-            embed.set_footer(text="Запрошено")
         return embed
 
     lines = [
@@ -63,13 +58,9 @@ def build_status_embed(
         title=clean_server_name(status.server_name),
         description="\n".join(lines),
         color=EMBED_COLOR,
-        timestamp=now,
     )
     if icon_url:
         embed.set_thumbnail(url=icon_url)
-        embed.set_footer(text="Запрошено", icon_url=icon_url)
-    else:
-        embed.set_footer(text="Запрошено")
     return embed
 
 
@@ -107,19 +98,13 @@ def build_players_embed(
     *,
     icon_url: str | None = LOGO_ATTACHMENT_URL,
 ) -> discord.Embed:
-    now = datetime.now(UTC)
     if not status.online:
         embed = discord.Embed(
             title="Сервер Garry's Mod недоступен",
             description=status.error or "Не удалось получить список игроков.",
             color=OFFLINE_COLOR,
-            timestamp=now,
         )
         embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
-        if icon_url:
-            embed.set_footer(text="Запрошено", icon_url=icon_url)
-        else:
-            embed.set_footer(text="Запрошено")
         return embed
 
     lines: list[str] = []
@@ -146,14 +131,10 @@ def build_players_embed(
         title=f"👥 Игроки на сервере ({status.player_count}/{status.max_players})",
         description=description[:4096],
         color=EMBED_COLOR,
-        timestamp=now,
     )
     embed.add_field(name="Сервер", value=clean_server_name(status.server_name), inline=False)
     embed.add_field(name="Карта", value=f"`{status.map_name}`", inline=True)
     embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
     if icon_url:
         embed.set_thumbnail(url=icon_url)
-        embed.set_footer(text="Запрошено", icon_url=icon_url)
-    else:
-        embed.set_footer(text="Запрошено")
     return embed
