@@ -25,6 +25,7 @@ from embeds import (
     build_live_status_embed,
     build_players_embed,
     build_presence_text,
+    build_promo_embed,
     build_rules_notify_embed,
     build_status_embed,
     build_vk_post_embed,
@@ -269,7 +270,7 @@ def test_embeds_and_presence_formatting() -> None:
 def test_bot_registers_slash_commands() -> None:
     bot = GModStatusBot(_make_config())
     command_names = {cmd.name for cmd in bot.tree.get_commands()}
-    assert command_names == {"online", "players"}
+    assert command_names == {"online", "players", "promo"}
 
 
 def test_upsert_channel_message_creates_then_edits() -> None:
@@ -770,3 +771,61 @@ def test_vk_feed_loop_seeds_zero_on_empty_group_then_posts_first(tmp_path: Path)
             asyncio.run(bot.vk_feed_loop.coro(bot))
         channel.send.assert_awaited_once()
         assert load_last_vk_post_id(state_file) == 1
+
+
+def test_promo_embed_and_command_execution() -> None:
+    embed = build_promo_embed(
+        code="malo",
+        reward_type="рублей",
+        amount=500,
+        expires="суббота",
+    )
+    assert embed.title == "🎁 НОВЫЙ ПРОМОКОД"
+    assert embed.description == "Скорее заходи на сервер и активируй свежий бонус!"
+    assert embed.footer.text == "WayZer Promo • Приятной игры!"
+    assert embed.image.url == "attachment://promo.jpg"
+    fields = {f.name: f.value for f in embed.fields}
+    assert fields["🎫 Награда"] == "**500** рублей"
+    assert fields["🔑 Код"] == "`malo`"
+    assert fields["📊 Лимит"] == "без ограничений"
+    assert fields["⏳ Срок действия"] == "до суббота"
+    assert "`darkrp.wayzer.ru`" in fields["🔗 Подключение"]
+    assert "https://vk.cc/ap7VYk" in fields["🔗 Подключение"]
+
+    bot = GModStatusBot(_make_config())
+    promo_cmd = bot.tree.get_command("promo")
+    assert promo_cmd is not None
+
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.id = 883275946092793877
+    channel.send = AsyncMock()
+
+    admin = MagicMock(spec=discord.Member)
+    admin.guild_permissions = SimpleNamespace(manage_guild=True, administrator=False)
+
+    interaction = MagicMock()
+    interaction.user = admin
+    interaction.channel = channel
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+
+    asyncio.run(
+        promo_cmd.callback(
+            interaction,
+            "macan3",
+            discord.app_commands.Choice(name="Кейсы", value="кейсов"),
+            3,
+            "до среды",
+        )
+    )
+    channel.send.assert_awaited_once()
+    send_kwargs = channel.send.await_args.kwargs
+    assert send_kwargs["content"] == "@everyone"
+    assert send_kwargs["allowed_mentions"].everyone is True
+    assert send_kwargs["embed"].fields[0].value == "**3** кейсов"
+    assert send_kwargs["embed"].fields[1].value == "`macan3`"
+    assert send_kwargs["embed"].fields[3].value == "до среды"
+    interaction.followup.send.assert_awaited_once()

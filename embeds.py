@@ -11,6 +11,8 @@ from vk_feed import VkPost
 EMBED_COLOR = discord.Color(0xFFA000)
 OFFLINE_COLOR = discord.Color.red()
 LOGO_ATTACHMENT_URL = "attachment://logo.png"
+PROMO_ATTACHMENT_URL = "attachment://promo.jpg"
+PROMO_CONNECT_URL = "https://vk.cc/ap7VYk"
 RANK_BADGES = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
 MAX_PLAYERS_IN_EMBED = 35
 RULES_EMBED_TITLE = "📌 Уведомления об изменениях правил"
@@ -177,4 +179,41 @@ def build_vk_post_embed(
         embed.set_footer(text="WayZer Feed", icon_url=icon_url)
     else:
         embed.set_footer(text="WayZer Feed")
+    return embed
+
+
+def build_promo_embed(
+    *,
+    code: str,
+    reward_type: str,
+    amount: int,
+    expires: str,
+    limit: str = "без ограничений",
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+    banner_url: str | None = PROMO_ATTACHMENT_URL,
+) -> discord.Embed:
+    expires_clean = expires.strip()
+    if expires_clean and not expires_clean.lower().startswith("до "):
+        expires_clean = f"до {expires_clean}"
+
+    embed = discord.Embed(
+        title="🎁 НОВЫЙ ПРОМОКОД",
+        description="Скорее заходи на сервер и активируй свежий бонус!",
+        color=EMBED_COLOR,
+    )
+    embed.add_field(name="🎫 Награда", value=f"**{amount}** {reward_type}", inline=True)
+    embed.add_field(name="🔑 Код", value=f"`{code.strip()}`", inline=True)
+    embed.add_field(name="📊 Лимит", value=limit.strip() or "без ограничений", inline=True)
+    embed.add_field(name="⏳ Срок действия", value=expires_clean, inline=False)
+    embed.add_field(
+        name="🔗 Подключение",
+        value=f"**IP:** `darkrp.wayzer.ru`\n**Ссылка:** [кликнуть]({PROMO_CONNECT_URL})",
+        inline=False,
+    )
+    if banner_url:
+        embed.set_image(url=banner_url)
+    if icon_url:
+        embed.set_footer(text="WayZer Promo • Приятной игры!", icon_url=icon_url)
+    else:
+        embed.set_footer(text="WayZer Promo • Приятной игры!")
     return embed

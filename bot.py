@@ -9,6 +9,7 @@ import time
 from logging.handlers import RotatingFileHandler
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from audit_embeds import (
@@ -23,10 +24,12 @@ from audit_embeds import (
 from config import BASE_DIR, BotConfig, load_config
 from embeds import (
     LOGO_ATTACHMENT_URL,
+    PROMO_ATTACHMENT_URL,
     RULES_EMBED_TITLE,
     build_live_status_embed,
     build_players_embed,
     build_presence_text,
+    build_promo_embed,
     build_rules_notify_embed,
     build_status_embed,
     build_vk_post_embed,
@@ -37,6 +40,7 @@ from vk_feed import fetch_vk_posts, load_last_vk_post_id, save_last_vk_post_id
 
 LOG_FILE = BASE_DIR / "bot.log"
 LOGO_PATH = BASE_DIR / "assets" / "logo.png"
+PROMO_IMAGE_PATH = BASE_DIR / "assets" / "promo.jpg"
 VK_STATE_FILE = BASE_DIR / "vk_state.json"
 REFRESH_COOLDOWN_SECONDS = 10.0
 QUERY_CACHE_TTL_SECONDS = 10.0
@@ -55,6 +59,12 @@ logger = logging.getLogger("gmod_status_bot")
 def _get_logo_file() -> tuple[discord.File | None, str | None]:
     if LOGO_PATH.exists():
         return discord.File(LOGO_PATH, filename="logo.png"), LOGO_ATTACHMENT_URL
+    return None, None
+
+
+def _get_promo_banner_file() -> tuple[discord.File | None, str | None]:
+    if PROMO_IMAGE_PATH.exists():
+        return discord.File(PROMO_IMAGE_PATH, filename="promo.jpg"), PROMO_ATTACHMENT_URL
     return None, None
 
 
@@ -247,6 +257,91 @@ class GModStatusBot(commands.Bot):
                 await interaction.followup.send(
                     embed=embed,
                     view=PlayersRefreshView(self),
+                )
+
+        @self.tree.command(
+            name="promo",
+            description="Опубликовать карточку нового промокода в текущем канале",
+        )
+        @app_commands.default_permissions(manage_guild=True)
+        @app_commands.rename(
+            code="код",
+            reward_type="тип",
+            amount="количество",
+            expires="дата",
+            limit="лимит",
+            ping_everyone="пинг",
+        )
+        @app_commands.describe(
+            code="Промокод (например: malo)",
+            reward_type="Тип награды (рубли или кейсы)",
+            amount="Количество рублей или кейсов",
+            expires="Срок действия (например: до субботы или до 25.12)",
+            limit="Лимит активаций (по умолчанию: без ограничений)",
+            ping_everyone="Отправить @everyone над карточкой (по умолчанию: да)",
+        )
+        @app_commands.choices(
+            reward_type=[
+                app_commands.Choice(name="Рубли", value="рублей"),
+                app_commands.Choice(name="Кейсы", value="кейсов"),
+            ]
+        )
+        async def promo_cmd(
+            interaction: discord.Interaction,
+            code: str,
+            reward_type: app_commands.Choice[str],
+            amount: app_commands.Range[int, 1, 1_000_000],
+            expires: str,
+            limit: str = "без ограничений",
+            ping_everyone: bool = True,
+        ) -> None:
+            member = interaction.user
+            if isinstance(member, discord.Member) and not (
+                member.guild_permissions.manage_guild or member.guild_permissions.administrator
+            ):
+                await interaction.response.send_message(
+                    "❌ У вас нет прав для публикации промокодов.",
+                    ephemeral=True,
+                )
+                return
+
+            channel = interaction.channel
+            if not isinstance(channel, discord.TextChannel):
+                await interaction.response.send_message(
+                    "❌ Команду можно использовать только в текстовом канале.",
+                    ephemeral=True,
+                )
+                return
+
+            await interaction.response.defer(ephemeral=True)
+            logo_file, icon_url = _get_logo_file()
+            banner_file, banner_url = _get_promo_banner_file()
+            embed = build_promo_embed(
+                code=code,
+                reward_type=reward_type.value,
+                amount=amount,
+                expires=expires,
+                limit=limit,
+                icon_url=icon_url,
+                banner_url=banner_url,
+            )
+            files = [f for f in (banner_file, logo_file) if f is not None]
+            content = "@everyone" if ping_everyone else None
+            allowed_mentions = discord.AllowedMentions(everyone=ping_everyone)
+
+            try:
+                await channel.send(
+                    content=content,
+                    embed=embed,
+                    files=files,
+                    allowed_mentions=allowed_mentions,
+                )
+                await interaction.followup.send("✅ Промокод опубликован.", ephemeral=True)
+            except discord.DiscordException as exc:
+                logger.warning("Ошибка публикации промокода в канал %s: %s", channel.id, exc)
+                await interaction.followup.send(
+                    f"❌ Не удалось опубликовать промокод: {exc}",
+                    ephemeral=True,
                 )
 
     async def setup_hook(self) -> None:
