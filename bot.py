@@ -124,6 +124,13 @@ class GModStatusBot(commands.Bot):
             logger.info(
                 "Синхронизировано %d slash-команд для guild=%s", len(synced), self.config.guild_id
             )
+            if self.application_id is not None:
+                stale_global = await self.tree.fetch_commands()
+                if stale_global:
+                    await self.http.bulk_upsert_global_commands(self.application_id, [])
+                    logger.info(
+                        "Удалено %d устаревших глобальных slash-команд", len(stale_global)
+                    )
         else:
             synced = await self.tree.sync()
             logger.info("Синхронизировано %d глобальных slash-команд", len(synced))
