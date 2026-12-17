@@ -10,6 +10,7 @@ Discord-бот для мониторинга игрового сервера **G
   `Смотрит X / 128 | WayZer's Role Play | Быстрая загрузка`
 - **Компактный лайв-статус каждые 5 минут** (`LIVE_STATUS_CHANNEL_ID`) — обновляет короткую карточку с текущим онлайном в отдельном канале мониторинга.
 - **Логи событий сервера** (`LOG_CHANNEL_ID`) — отправка embed-уведомлений об удалении/редактировании сообщений, изменении и удалении ролей, входе/выходе (с общим временем в войсе) и перемещении в голосовых каналах.
+- **Подписка на правила** (`RULES_CHANNEL_ID` + `RULES_ROLE_ID`) — одноразовая публикация карточки с кнопкой выдачи/снятия роли уведомлений о правилах (создаётся только если сообщения ещё нет).
 - **Slash-команды Discord** (статичные ответы без автообновления):
   - `/online` — карточка текущего онлайна и Топ-10 активных сессий (`🥇`, `🥈`, `🥉`, `4️⃣`–`🔟`).
   - `/players` — полный список игроков на сервере с длительностью сессии и кнопкой `🔄 Обновить список`.
@@ -82,18 +83,21 @@ LIVE_STATUS_INTERVAL=300
 QUERY_TIMEOUT=5.0
 LIVE_STATUS_CHANNEL_ID=
 LOG_CHANNEL_ID=
+RULES_CHANNEL_ID=
+RULES_ROLE_ID=
 GUILD_ID=
 ```
 
 - `LIVE_STATUS_CHANNEL_ID` — ID канала для компактного автообновляемого лайв-статуса раз в 5 минут.
 - `LOG_CHANNEL_ID` — ID канала логов (требуются права на чтение канала/отправку/embed и «Просмотр журнала аудита»).
+- `RULES_CHANNEL_ID` и `RULES_ROLE_ID` — ID канала для кнопки правил и ID выдаваемой роли (требуется `Manage Roles`, роль бота должна быть выше выдаваемой).
 - `GUILD_ID` — ID Discord-сервера для мгновенной синхронизации slash-команд.
 
 ### 3. Права бота в Discord Developer Portal
 
 При генерации ссылки приглашения (**OAuth2 → URL Generator**) отметьте:
 - **Scopes**: `bot`, `applications.commands`
-- **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`, `View Audit Log`
+- **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`, `View Audit Log`, `Manage Roles`
 - **Privileged Gateway Intents** (во вкладке **Bot**): `Server Members Intent`, `Message Content Intent`
 
 ### 4. Проверка и запуск

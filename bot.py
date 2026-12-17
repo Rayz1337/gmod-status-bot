@@ -23,9 +23,11 @@ from audit_embeds import (
 from config import BASE_DIR, BotConfig, load_config
 from embeds import (
     LOGO_ATTACHMENT_URL,
+    RULES_EMBED_TITLE,
     build_live_status_embed,
     build_players_embed,
     build_presence_text,
+    build_rules_notify_embed,
     build_status_embed,
 )
 from gmod_query import ServerStatus, fetch_server_status
@@ -98,6 +100,70 @@ class PlayersRefreshView(discord.ui.View):
         )
 
 
+class RulesNotifyView(discord.ui.View):
+    def __init__(self, bot: GModStatusBot) -> None:
+        super().__init__(timeout=None)
+        self.bot = bot
+
+    @discord.ui.button(
+        label="Подписаться / Отписаться",
+        style=discord.ButtonStyle.secondary,
+        custom_id="gmod:rules_notify",
+    )
+    async def toggle_rules_role(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        role_id = self.bot.config.rules_role_id
+        guild = interaction.guild
+        member = interaction.user
+        if role_id is None or guild is None or not isinstance(member, discord.Member):
+            await interaction.response.send_message(
+                "❌ Не удалось определить сервер или пользователя.",
+                ephemeral=True,
+            )
+            return
+
+        role = guild.get_role(role_id)
+        if role is None:
+            await interaction.response.send_message(
+                "❌ Роль уведомлений не найдена на сервере.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            if role in member.roles:
+                await member.remove_roles(
+                    role, reason="Отписка от уведомлений об изменениях правил"
+                )
+                await interaction.response.send_message(
+                    f"🔕 Роль {role.mention} снята. Вы отписались от уведомлений о правилах.",
+                    ephemeral=True,
+                )
+            else:
+                await member.add_roles(
+                    role, reason="Подписка на уведомления об изменениях правил"
+                )
+                await interaction.response.send_message(
+                    f"🔔 Роль {role.mention} выдана. Вы подписались на уведомления о правилах.",
+                    ephemeral=True,
+                )
+        except discord.Forbidden:
+            logger.warning(
+                "Нет прав для выдачи/снятия роли %s у пользователя %s", role_id, member.id
+            )
+            await interaction.response.send_message(
+                "❌ У бота нет прав на управление этой ролью.",
+                ephemeral=True,
+            )
+        except discord.DiscordException as exc:
+            logger.warning("Ошибка переключения роли %s: %s", role_id, exc)
+            await interaction.response.send_message(
+                "❌ Не удалось обновить роль. Попробуйте позже.",
+                ephemeral=True,
+            )
+
+
 class GModStatusBot(commands.Bot):
     def __init__(self, config: BotConfig) -> None:
         intents = discord.Intents.default()
@@ -110,6 +176,7 @@ class GModStatusBot(commands.Bot):
         self._players_query_lock = asyncio.Lock()
         self._players_cache: tuple[float, ServerStatus] | None = None
         self._voice_sessions: dict[tuple[int, int], float] = {}
+        self._rules_message_checked = False
         self._register_commands()
 
     async def query_server(self, *, include_players: bool = False) -> ServerStatus:
@@ -180,6 +247,7 @@ class GModStatusBot(commands.Bot):
 
     async def setup_hook(self) -> None:
         self.add_view(PlayersRefreshView(self))
+        self.add_view(RulesNotifyView(self))
 
         if self.config.guild_id:
             guild = discord.Object(id=self.config.guild_id)
@@ -220,6 +288,54 @@ class GModStatusBot(commands.Bot):
             self.user.id if self.user else "?",
             self.config.server_address,
         )
+        if not self._rules_message_checked:
+            self._rules_message_checked = True
+            await self._ensure_rules_message()
+
+    async def _ensure_rules_message(self) -> None:
+        channel_id = self.config.rules_channel_id
+        role_id = self.config.rules_role_id
+        if not channel_id or not role_id:
+            return
+
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(channel_id)
+            except discord.DiscordException as exc:
+                logger.warning("Не удалось получить канал правил %s: %s", channel_id, exc)
+                return
+
+        if not isinstance(channel, discord.TextChannel):
+            logger.warning("Канал правил %s не является текстовым каналом.", channel_id)
+            return
+
+        try:
+            async for msg in channel.history(limit=50):
+                if self.user and msg.author.id == self.user.id:
+                    has_button = any(
+                        getattr(child, "custom_id", None) == "gmod:rules_notify"
+                        for row in msg.components
+                        for child in getattr(row, "children", ())
+                    )
+                    has_title = any(embed.title == RULES_EMBED_TITLE for embed in msg.embeds)
+                    if has_button or has_title:
+                        return
+
+            logo_file, icon_url = _get_logo_file()
+            embed = build_rules_notify_embed(icon_url=icon_url)
+            view = RulesNotifyView(self)
+            if logo_file:
+                await channel.send(embed=embed, file=logo_file, view=view)
+            else:
+                await channel.send(embed=embed, view=view)
+            logger.info("Отправлено сообщение уведомлений о правилах в канал %s", channel_id)
+        except discord.DiscordException as exc:
+            logger.warning(
+                "Не удалось проверить/отправить сообщение о правилах в канал %s: %s",
+                channel_id,
+                exc,
+            )
 
     def _is_tracked_guild(self, guild: discord.Guild | None) -> bool:
         if guild is None or self.config.log_channel_id is None:

@@ -12,6 +12,7 @@ OFFLINE_COLOR = discord.Color.red()
 LOGO_ATTACHMENT_URL = "attachment://logo.png"
 RANK_BADGES = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
 MAX_PLAYERS_IN_EMBED = 35
+RULES_EMBED_TITLE = "📌 Уведомления об изменениях правил"
 
 
 def build_presence_text(status: ServerStatus) -> str:
@@ -137,4 +138,17 @@ def build_players_embed(
     embed.add_field(name="IP-адрес", value=f"`{status.address}`", inline=True)
     if icon_url:
         embed.set_thumbnail(url=icon_url)
+    return embed
+
+
+def build_rules_notify_embed(*, icon_url: str | None = LOGO_ATTACHMENT_URL) -> discord.Embed:
+    embed = discord.Embed(
+        title=RULES_EMBED_TITLE,
+        description="Нажми на кнопку ниже, чтобы получать уведомления об обновлении правил сервера.",
+        color=EMBED_COLOR,
+    )
+    if icon_url:
+        embed.set_footer(text="WayZer Rules • Уведомления", icon_url=icon_url)
+    else:
+        embed.set_footer(text="WayZer Rules • Уведомления")
     return embed

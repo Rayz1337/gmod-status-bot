@@ -18,12 +18,14 @@ from audit_embeds import (
     build_voice_move_embed,
     format_voice_duration,
 )
-from bot import GModStatusBot, PlayersRefreshView
+from bot import GModStatusBot, PlayersRefreshView, RulesNotifyView
 from config import BotConfig, load_config
 from embeds import (
+    RULES_EMBED_TITLE,
     build_live_status_embed,
     build_players_embed,
     build_presence_text,
+    build_rules_notify_embed,
     build_status_embed,
 )
 from gmod_query import (
@@ -41,6 +43,8 @@ def _make_config(
     status_channel_id: int | None = None,
     live_status_channel_id: int | None = None,
     log_channel_id: int | None = None,
+    rules_channel_id: int | None = None,
+    rules_role_id: int | None = None,
     guild_id: int | None = None,
 ) -> BotConfig:
     return BotConfig(
@@ -53,6 +57,8 @@ def _make_config(
         status_channel_id=status_channel_id,
         live_status_channel_id=live_status_channel_id,
         log_channel_id=log_channel_id,
+        rules_channel_id=rules_channel_id,
+        rules_role_id=rules_role_id,
         guild_id=guild_id,
     )
 
@@ -82,6 +88,8 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "STATUS_CHANNEL_ID",
         "LIVE_STATUS_CHANNEL_ID",
         "LOG_CHANNEL_ID",
+        "RULES_CHANNEL_ID",
+        "RULES_ROLE_ID",
         "GUILD_ID",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -575,3 +583,77 @@ def test_message_role_listeners_call_log_sender() -> None:
         "🎭 Изменение ролей",
         "🗑️ Роль удалена",
     ]
+
+
+def test_rules_message_created_only_if_missing_and_toggles_role() -> None:
+    rules_embed = build_rules_notify_embed()
+    assert rules_embed.title == RULES_EMBED_TITLE
+    assert rules_embed.footer.text == "WayZer Rules • Уведомления"
+
+    bot = GModStatusBot(
+        _make_config(rules_channel_id=882699737604702228, rules_role_id=1350791739601846343)
+    )
+    bot._connection.user = SimpleNamespace(id=777)  # type: ignore[assignment]
+
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock()
+
+    async def empty_history(limit: int = 50):
+        if False:
+            yield None
+
+    channel.history = empty_history
+    bot.get_channel = MagicMock(return_value=channel)
+
+    asyncio.run(bot._ensure_rules_message())
+    channel.send.assert_awaited_once()
+
+    existing_msg = SimpleNamespace(
+        author=SimpleNamespace(id=777),
+        components=[SimpleNamespace(children=[SimpleNamespace(custom_id="gmod:rules_notify")])],
+        embeds=[SimpleNamespace(title=RULES_EMBED_TITLE)],
+    )
+
+    async def existing_history(limit: int = 50):
+        yield existing_msg
+
+    channel.send.reset_mock()
+    channel.history = existing_history
+    asyncio.run(bot._ensure_rules_message())
+    channel.send.assert_not_awaited()
+
+    role = SimpleNamespace(id=1350791739601846343, mention="<@&1350791739601846343>")
+    guild = MagicMock()
+    guild.get_role = MagicMock(return_value=role)
+
+    member = MagicMock(spec=discord.Member)
+    member.id = 42
+    member.roles = []
+    member.add_roles = AsyncMock()
+    member.remove_roles = AsyncMock()
+
+    async def run_toggle():
+        view = RulesNotifyView(bot)
+
+        inter1 = MagicMock()
+        inter1.guild = guild
+        inter1.user = member
+        inter1.response = MagicMock()
+        inter1.response.send_message = AsyncMock()
+        await view.toggle_rules_role.callback(inter1)
+        member.add_roles.assert_awaited_once()
+        assert "выдана" in inter1.response.send_message.await_args.args[0]
+        assert inter1.response.send_message.await_args.kwargs["ephemeral"] is True
+
+        member.roles = [role]
+        inter2 = MagicMock()
+        inter2.guild = guild
+        inter2.user = member
+        inter2.response = MagicMock()
+        inter2.response.send_message = AsyncMock()
+        await view.toggle_rules_role.callback(inter2)
+        member.remove_roles.assert_awaited_once()
+        assert "снята" in inter2.response.send_message.await_args.args[0]
+        assert inter2.response.send_message.await_args.kwargs["ephemeral"] is True
+
+    asyncio.run(run_toggle())

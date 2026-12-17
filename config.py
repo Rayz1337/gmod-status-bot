@@ -22,6 +22,8 @@ class BotConfig:
     live_status_channel_id: int | None
     guild_id: int | None
     log_channel_id: int | None = None
+    rules_channel_id: int | None = None
+    rules_role_id: int | None = None
 
     @property
     def server_address(self) -> str:
@@ -82,6 +84,8 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         os.getenv("LIVE_STATUS_CHANNEL_ID"), "LIVE_STATUS_CHANNEL_ID"
     )
     log_channel_id = _parse_optional_int(os.getenv("LOG_CHANNEL_ID"), "LOG_CHANNEL_ID")
+    rules_channel_id = _parse_optional_int(os.getenv("RULES_CHANNEL_ID"), "RULES_CHANNEL_ID")
+    rules_role_id = _parse_optional_int(os.getenv("RULES_ROLE_ID"), "RULES_ROLE_ID")
     guild_id = _parse_optional_int(os.getenv("GUILD_ID"), "GUILD_ID")
 
     return BotConfig(
@@ -94,5 +98,7 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         status_channel_id=status_channel_id,
         live_status_channel_id=live_status_channel_id,
         log_channel_id=log_channel_id,
+        rules_channel_id=rules_channel_id,
+        rules_role_id=rules_role_id,
         guild_id=guild_id,
     )
