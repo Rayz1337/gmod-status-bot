@@ -265,3 +265,49 @@ def test_upsert_channel_message_creates_then_edits() -> None:
     assert msg_id_after == 999
     channel.fetch_message.assert_awaited_once_with(999)
     existing_msg.edit.assert_awaited_once()
+
+
+def test_upsert_skips_slash_command_replies_and_status_loop_only_updates_presence() -> None:
+    bot = GModStatusBot(_make_config(status_channel_id=12345, live_status_channel_id=67890))
+    bot._connection.user = SimpleNamespace(id=777)  # type: ignore[assignment]
+
+    slash_reply = MagicMock()
+    slash_reply.author = SimpleNamespace(id=777)
+    slash_reply.interaction_metadata = SimpleNamespace(id=1)
+    slash_reply.edit = AsyncMock()
+
+    sent_msg = SimpleNamespace(id=888)
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock(return_value=sent_msg)
+
+    async def history_with_slash_reply(limit: int = 20):
+        yield slash_reply
+
+    channel.history = history_with_slash_reply
+    bot.get_channel = MagicMock(return_value=channel)
+
+    embed = build_live_status_embed(
+        ServerStatus(online=True, address="46.174.54.203:27015", server_name="Test"),
+        icon_url=None,
+    )
+    msg_id = asyncio.run(bot._upsert_channel_message(67890, None, embed, None))
+    assert msg_id == 888
+    slash_reply.edit.assert_not_awaited()
+    channel.send.assert_awaited_once()
+
+    # status_update_loop must only update bot presence, never edit STATUS_CHANNEL_ID
+    bot.query_server = AsyncMock(  # type: ignore[method-assign]
+        return_value=ServerStatus(
+            online=True,
+            address="46.174.54.203:27015",
+            server_name="Test",
+            player_count=8,
+            max_players=128,
+        )
+    )
+    bot.change_presence = AsyncMock()  # type: ignore[method-assign]
+    bot._upsert_channel_message = AsyncMock()  # type: ignore[method-assign]
+
+    asyncio.run(bot.status_update_loop.coro(bot))
+    bot.change_presence.assert_awaited_once()
+    bot._upsert_channel_message.assert_not_awaited()

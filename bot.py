@@ -67,7 +67,6 @@ class GModStatusBot(commands.Bot):
         super().__init__(command_prefix=commands.when_mentioned, intents=intents)
         self.config = config
         self._last_presence_text: str | None = None
-        self._status_message_id: int | None = None
         self._live_status_message_id: int | None = None
         self._register_commands()
 
@@ -178,7 +177,11 @@ class GModStatusBot(commands.Bot):
 
         try:
             async for msg in channel.history(limit=20):
-                if self.user and msg.author.id == self.user.id:
+                if (
+                    self.user
+                    and msg.author.id == self.user.id
+                    and msg.interaction_metadata is None
+                ):
                     await msg.edit(embed=embed, attachments=attachments, view=None)
                     return msg.id
 
@@ -194,7 +197,7 @@ class GModStatusBot(commands.Bot):
     @tasks.loop(seconds=60)
     async def status_update_loop(self) -> None:
         try:
-            status = await self.query_server(include_players=True)
+            status = await self.query_server(include_players=False)
             presence_text = build_presence_text(status)
             if presence_text != self._last_presence_text:
                 activity = discord.Activity(
@@ -204,16 +207,6 @@ class GModStatusBot(commands.Bot):
                 discord_status = discord.Status.online if status.online else discord.Status.dnd
                 await self.change_presence(status=discord_status, activity=activity)
                 self._last_presence_text = presence_text
-
-            if self.config.status_channel_id:
-                logo_file, icon_url = _get_logo_file()
-                embed = build_status_embed(status, icon_url=icon_url)
-                self._status_message_id = await self._upsert_channel_message(
-                    self.config.status_channel_id,
-                    self._status_message_id,
-                    embed,
-                    logo_file,
-                )
         except Exception as exc:
             logger.exception("Ошибка в цикле обновления статуса: %s", exc)
 
