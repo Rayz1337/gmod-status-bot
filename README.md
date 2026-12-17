@@ -54,25 +54,20 @@ gmod_status_bot/
 
 ## 🚀 Установка и запуск
 
-### 1. Клонирование и виртуальное окружение
+Требуется **Python 3.11+** (рекомендуется `3.12` или `3.13`).
 
-```powershell
-git clone https://github.com/Rayz1337/gmod-status-bot.git
-cd gmod-status-bot
+### 1. Настройка прав в Discord Developer Portal
 
-python -m venv .venv
-.\.venv\Scripts\pip.exe install -r requirements.txt
-```
+Перед запуском настройте бота в [Discord Developer Portal](https://discord.com/developers/applications):
+- Вкладка **Bot → Privileged Gateway Intents**: включите `Server Members Intent` и `Message Content Intent`.
+- Вкладка **OAuth2 → URL Generator**:
+  - **Scopes**: `bot`, `applications.commands`
+  - **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`, `View Audit Log`, `Manage Roles`
+- Если используете выдачу роли по кнопке (`RULES_ROLE_ID`), перетащите роль бота в списке ролей сервера **выше** выдаваемой роли.
 
-### 2. Создание файла `.env`
+### 2. Конфигурация `.env`
 
-Скопируйте `.env.example` в `.env` и заполните параметры:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Основные переменные в `.env`:
+Основные переменные в `.env` (шаблон — [.env.example](.env.example)):
 
 ```env
 DISCORD_TOKEN=ваш_токен_бота
@@ -89,35 +84,154 @@ GUILD_ID=
 ```
 
 - `LIVE_STATUS_CHANNEL_ID` — ID канала для компактного автообновляемого лайв-статуса раз в 5 минут.
-- `LOG_CHANNEL_ID` — ID канала логов (требуются права на чтение канала/отправку/embed и «Просмотр журнала аудита»).
-- `RULES_CHANNEL_ID` и `RULES_ROLE_ID` — ID канала для кнопки правил и ID выдаваемой роли (требуется `Manage Roles`, роль бота должна быть выше выдаваемой).
+- `LOG_CHANNEL_ID` — ID канала логов (нужны права на чтение канала, отправку, embed и `View Audit Log`).
+- `RULES_CHANNEL_ID` и `RULES_ROLE_ID` — ID канала для кнопки правил и ID выдаваемой роли (нужны `Manage Roles` и позиция роли бота выше целевой роли).
 - `GUILD_ID` — ID Discord-сервера для мгновенной синхронизации slash-команд.
 
-### 3. Права бота в Discord Developer Portal
+---
 
-При генерации ссылки приглашения (**OAuth2 → URL Generator**) отметьте:
-- **Scopes**: `bot`, `applications.commands`
-- **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`, `View Audit Log`, `Manage Roles`
-- **Privileged Gateway Intents** (во вкладке **Bot**): `Server Members Intent`, `Message Content Intent`
-
-### 4. Проверка и запуск
-
-Проверка опроса игрового сервера (без запуска Discord-бота):
+### 🪟 Запуск на Windows (PowerShell)
 
 ```powershell
+git clone https://github.com/Rayz1337/gmod-status-bot.git
+cd gmod-status-bot
+
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+Copy-Item .env.example .env
+# Заполните .env
+
+# Проверка ответа игрового сервера (без Discord)
 .\.venv\Scripts\python.exe check_server.py
+
+# Запуск бота
+.\.venv\Scripts\python.exe -u bot.py
 ```
 
-Запуск Discord-бота:
+---
 
-```powershell
-.\.venv\Scripts\python.exe bot.py
+### 🐧 Деплой на Ubuntu / Debian (24/7 VPS)
+
+#### Шаг 1. Подготовка окружения
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
+
+git clone https://github.com/Rayz1337/gmod-status-bot.git /root/gmod-status-bot
+cd /root/gmod-status-bot
+
+python3 -m venv .venv
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install -r requirements.txt
+
+cp .env.example .env
+nano .env   # вставьте токен и ID каналов
+```
+
+Проверить опрос GMod-сервера перед запуском:
+
+```bash
+.venv/bin/python check_server.py
+```
+
+#### Вариант A. Запуск и автозапуск через PM2
+
+Подходит, если на сервере уже установлен Node.js и `pm2` (или установите через `npm i -g pm2`):
+
+```bash
+cd /root/gmod-status-bot
+pm2 start .venv/bin/python --name gmod-status-bot -- -u bot.py
+pm2 save
+pm2 startup   # выполните команду, которую выведет pm2, для автозапуска после перезагрузки
+```
+
+Полезные команды PM2:
+
+```bash
+pm2 status
+pm2 logs gmod-status-bot --lines 50
+pm2 restart gmod-status-bot
+pm2 stop gmod-status-bot
+```
+
+#### Вариант B. Запуск через `systemd` (без Node.js)
+
+Создайте unit-файл `/etc/systemd/system/gmod-status-bot.service`:
+
+```ini
+[Unit]
+Description=WayZer GMod Status Discord Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/gmod-status-bot
+ExecStart=/root/gmod-status-bot/.venv/bin/python -u /root/gmod-status-bot/bot.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Включите и запустите сервис:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now gmod-status-bot
+sudo systemctl status gmod-status-bot
+```
+
+Просмотр логов `systemd`:
+
+```bash
+journalctl -u gmod-status-bot -f
+```
+
+#### Обновление бота на Ubuntu
+
+```bash
+cd /root/gmod-status-bot
+git pull --ff-only origin main
+.venv/bin/pip install -r requirements.txt
+
+# В зависимости от того, чем запущен бот:
+pm2 restart gmod-status-bot
+# или: sudo systemctl restart gmod-status-bot
+```
+
+---
+
+### 🍎 Запуск на macOS
+
+```bash
+git clone https://github.com/Rayz1337/gmod-status-bot.git
+cd gmod-status-bot
+
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env
+# Заполните .env
+
+.venv/bin/python -u bot.py
 ```
 
 ---
 
 ## 🧪 Тестирование
 
+Windows:
+
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
+```
+
+Linux / macOS:
+
+```bash
+.venv/bin/python -m pytest -v
 ```
