@@ -360,7 +360,6 @@ def test_players_refresh_button_enforces_cooldown() -> None:
 
     async def run_clicks():
         view = PlayersRefreshView(bot)
-        button = view.children[0]
 
         def make_interaction():
             inter = MagicMock()
@@ -374,12 +373,12 @@ def test_players_refresh_button_enforces_cooldown() -> None:
 
         with patch("bot.time.monotonic", side_effect=[100.0, 102.0, 111.0]):
             first = make_interaction()
-            await view.refresh_players.callback(first, button)
+            await view.refresh_players.callback(first)
             first.response.defer.assert_awaited_once()
             first.edit_original_response.assert_awaited_once()
 
             second = make_interaction()
-            await view.refresh_players.callback(second, button)
+            await view.refresh_players.callback(second)
             second.response.defer.assert_not_awaited()
             second.edit_original_response.assert_not_awaited()
             second.response.send_message.assert_awaited_once()
@@ -388,7 +387,7 @@ def test_players_refresh_button_enforces_cooldown() -> None:
             assert second.response.send_message.await_args.kwargs["ephemeral"] is True
 
             third = make_interaction()
-            await view.refresh_players.callback(third, button)
+            await view.refresh_players.callback(third)
             third.response.defer.assert_awaited_once()
             third.edit_original_response.assert_awaited_once()
 
