@@ -9,6 +9,7 @@ Discord-бот для мониторинга игрового сервера **G
 - **Живой статус в профиле бота** — автоматически обновляется каждые `60` секунд в формате:
   `Смотрит X / 128 | WayZer's Role Play | Быстрая загрузка`
 - **Компактный лайв-статус каждые 5 минут** (`LIVE_STATUS_CHANNEL_ID`) — обновляет короткую карточку с текущим онлайном в отдельном канале мониторинга.
+- **Логи событий сервера** (`LOG_CHANNEL_ID`) — отправка embed-уведомлений об удалении/редактировании сообщений, изменении и удалении ролей, входе/выходе (с общим временем в войсе) и перемещении в голосовых каналах.
 - **Slash-команды Discord** (статичные ответы без автообновления):
   - `/online` — карточка текущего онлайна и Топ-10 активных сессий (`🥇`, `🥈`, `🥉`, `4️⃣`–`🔟`).
   - `/players` — полный список игроков на сервере с длительностью сессии и кнопкой `🔄 Обновить список`.
@@ -37,9 +38,10 @@ gmod_status_bot/
 │   └── logo.png          # Иконка сервера для Embed-карточек
 ├── tests/
 │   └── test_bot.py       # Unit-тесты (pytest)
-├── bot.py                # Точка входа, slash-команды и фоновые циклы
+├── bot.py                # Точка входа, slash-команды, логирование событий и фоновые циклы
 ├── config.py             # Загрузка и валидация переменных окружения
-├── embeds.py             # Сборка Embed-карточек и статуса активности бота
+├── embeds.py             # Сборка Embed-карточек статуса сервера и онлайна
+├── audit_embeds.py       # Сборка Embed-карточек для канала логов (сообщения, роли, войс)
 ├── gmod_query.py         # Асинхронный клиент опроса Garry's Mod (A2S)
 ├── check_server.py       # Скрипт быстрой проверки опроса сервера без Discord
 ├── requirements.txt      # Зафиксированные зависимости проекта
@@ -79,17 +81,20 @@ UPDATE_INTERVAL=60
 LIVE_STATUS_INTERVAL=300
 QUERY_TIMEOUT=5.0
 LIVE_STATUS_CHANNEL_ID=
+LOG_CHANNEL_ID=
 GUILD_ID=
 ```
 
 - `LIVE_STATUS_CHANNEL_ID` — ID канала для компактного автообновляемого лайв-статуса раз в 5 минут.
+- `LOG_CHANNEL_ID` — ID канала логов (требуются права на чтение канала/отправку/embed и «Просмотр журнала аудита»).
 - `GUILD_ID` — ID Discord-сервера для мгновенной синхронизации slash-команд.
 
 ### 3. Права бота в Discord Developer Portal
 
 При генерации ссылки приглашения (**OAuth2 → URL Generator**) отметьте:
 - **Scopes**: `bot`, `applications.commands`
-- **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`
+- **Bot Permissions**: `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`, `View Audit Log`
+- **Privileged Gateway Intents** (во вкладке **Bot**): `Server Members Intent`, `Message Content Intent`
 
 ### 4. Проверка и запуск
 

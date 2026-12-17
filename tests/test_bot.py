@@ -8,6 +8,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
+from audit_embeds import (
+    build_member_roles_embed,
+    build_message_delete_embed,
+    build_message_edit_embed,
+    build_role_delete_embed,
+    build_voice_join_embed,
+    build_voice_leave_embed,
+    build_voice_move_embed,
+    format_voice_duration,
+)
 from bot import GModStatusBot, PlayersRefreshView
 from config import BotConfig, load_config
 from embeds import (
@@ -30,6 +40,8 @@ def _make_config(
     *,
     status_channel_id: int | None = None,
     live_status_channel_id: int | None = None,
+    log_channel_id: int | None = None,
+    guild_id: int | None = None,
 ) -> BotConfig:
     return BotConfig(
         discord_token="dummy-token",
@@ -40,7 +52,8 @@ def _make_config(
         query_timeout=5.0,
         status_channel_id=status_channel_id,
         live_status_channel_id=live_status_channel_id,
-        guild_id=None,
+        log_channel_id=log_channel_id,
+        guild_id=guild_id,
     )
 
 
@@ -68,6 +81,7 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "QUERY_TIMEOUT",
         "STATUS_CHANNEL_ID",
         "LIVE_STATUS_CHANNEL_ID",
+        "LOG_CHANNEL_ID",
         "GUILD_ID",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -393,3 +407,171 @@ def test_players_refresh_button_enforces_cooldown() -> None:
 
     asyncio.run(run_clicks())
     assert bot.query_server.await_count == 2
+
+
+def test_audit_embeds_formatting() -> None:
+    assert format_voice_duration(45) == "45с"
+    assert format_voice_duration(125) == "2м 05с"
+    assert format_voice_duration(3725) == "1ч 02м 05с"
+
+    author = SimpleNamespace(
+        id=10,
+        bot=False,
+        display_name="Fr1drixNycshe",
+        mention="<@10>",
+        display_avatar=SimpleNamespace(url="https://example.com/a.png"),
+    )
+    mod = SimpleNamespace(id=20, mention="<@20>")
+    channel = SimpleNamespace(id=30, mention="<#30>")
+
+    msg = SimpleNamespace(author=author, channel=channel, content="привет", attachments=[], stickers=[])
+    del_embed = build_message_delete_embed(msg, deleter=None)  # type: ignore[arg-type]
+    assert del_embed.title == "🗑️ Сообщение удалено"
+    assert {f.name: f.value for f in del_embed.fields}["Удалил"] == "Автор"
+
+    del_mod_embed = build_message_delete_embed(msg, deleter=mod)  # type: ignore[arg-type]
+    assert {f.name: f.value for f in del_mod_embed.fields}["Удалил"] == "<@20>"
+
+    after_msg = SimpleNamespace(
+        author=author,
+        channel=channel,
+        content="пока",
+        attachments=[],
+        stickers=[],
+        jump_url="https://discord.com/channels/1/30/99",
+    )
+    edit_embed = build_message_edit_embed(msg, after_msg)  # type: ignore[arg-type]
+    assert edit_embed.title == "✏️ Сообщение отредактировано"
+    edit_fields = {f.name: f.value for f in edit_embed.fields}
+    assert edit_fields["Было"] == "привет"
+    assert edit_fields["Стало"] == "пока"
+
+    role1 = SimpleNamespace(id=1, name="Moderator", mention="<@&1>")
+    role2 = SimpleNamespace(id=2, name="Trusted", mention="<@&2>")
+    roles_embed = build_member_roles_embed(
+        author,  # type: ignore[arg-type]
+        added_roles=[role1],  # type: ignore[list-item]
+        removed_roles=[role2],  # type: ignore[list-item]
+        moderator=mod,  # type: ignore[arg-type]
+    )
+    assert roles_embed.title == "🎭 Изменение ролей"
+    roles_fields = {f.name: f.value for f in roles_embed.fields}
+    assert roles_fields["Выданы"] == "<@&1>"
+    assert roles_fields["Сняты"] == "<@&2>"
+
+    role_del_embed = build_role_delete_embed(role1, deleter=None)  # type: ignore[arg-type]
+    assert role_del_embed.title == "🗑️ Роль удалена"
+    assert {f.name: f.value for f in role_del_embed.fields}["Удалил"] == "Неизвестно"
+
+    vc1 = SimpleNamespace(id=101, mention="<#101>")
+    vc2 = SimpleNamespace(id=102, mention="<#102>")
+    assert build_voice_join_embed(author, vc1).title == "🔊 Вход в голос"  # type: ignore[arg-type]
+    assert build_voice_leave_embed(author, vc1, duration_seconds=905).title == "🔇 Выход из голоса (15м 05с)"  # type: ignore[arg-type]
+    move_embed = build_voice_move_embed(author, vc1, vc2)  # type: ignore[arg-type]
+    assert move_embed.title == "🔄 Перемещение"
+    assert {f.name: f.value for f in move_embed.fields}["В"] == "<#102>"
+
+
+def test_voice_state_tracks_total_duration_across_moves() -> None:
+    bot = GModStatusBot(_make_config(log_channel_id=1295805998333952050, guild_id=1))
+    sent_embeds: list[discord.Embed] = []
+
+    async def fake_send(guild, embed):
+        sent_embeds.append(embed)
+
+    bot._send_log_embed = fake_send  # type: ignore[method-assign]
+
+    guild = SimpleNamespace(id=1)
+    member = SimpleNamespace(
+        id=99,
+        bot=False,
+        guild=guild,
+        display_name="Player",
+        mention="<@99>",
+        display_avatar=SimpleNamespace(url="https://example.com/p.png"),
+    )
+    vc1 = SimpleNamespace(id=10, mention="<#10>")
+    vc2 = SimpleNamespace(id=20, mention="<#20>")
+
+    async def run_voice():
+        with patch("bot.time.monotonic", side_effect=[1000.0, 1065.0]):
+            await bot.on_voice_state_update(
+                member,  # type: ignore[arg-type]
+                SimpleNamespace(channel=None),  # type: ignore[arg-type]
+                SimpleNamespace(channel=vc1),  # type: ignore[arg-type]
+            )
+            await bot.on_voice_state_update(
+                member,  # type: ignore[arg-type]
+                SimpleNamespace(channel=vc1),  # type: ignore[arg-type]
+                SimpleNamespace(channel=vc2),  # type: ignore[arg-type]
+            )
+            await bot.on_voice_state_update(
+                member,  # type: ignore[arg-type]
+                SimpleNamespace(channel=vc2),  # type: ignore[arg-type]
+                SimpleNamespace(channel=None),  # type: ignore[arg-type]
+            )
+
+    asyncio.run(run_voice())
+    assert [e.title for e in sent_embeds] == [
+        "🔊 Вход в голос",
+        "🔄 Перемещение",
+        "🔇 Выход из голоса (1м 05с)",
+    ]
+
+
+def test_message_role_listeners_call_log_sender() -> None:
+    bot = GModStatusBot(_make_config(log_channel_id=1295805998333952050, guild_id=1))
+    sent_embeds: list[discord.Embed] = []
+
+    async def fake_send(guild, embed):
+        sent_embeds.append(embed)
+
+    bot._send_log_embed = fake_send  # type: ignore[method-assign]
+    bot._find_audit_actor = AsyncMock(return_value=SimpleNamespace(id=50, mention="<@50>"))  # type: ignore[method-assign]
+
+    guild = SimpleNamespace(id=1)
+    user = SimpleNamespace(
+        id=42,
+        bot=False,
+        display_name="User",
+        mention="<@42>",
+        display_avatar=SimpleNamespace(url="https://example.com/u.png"),
+    )
+    channel = SimpleNamespace(id=77, mention="<#77>")
+
+    async def run_events():
+        msg_before = SimpleNamespace(
+            guild=guild, author=user, channel=channel, content="old", attachments=[], stickers=[]
+        )
+        msg_after = SimpleNamespace(
+            guild=guild,
+            author=user,
+            channel=channel,
+            content="new",
+            attachments=[],
+            stickers=[],
+            jump_url="https://discord.com/channels/1/77/1",
+        )
+        await bot.on_message_edit(msg_before, msg_after)  # type: ignore[arg-type]
+        await bot.on_message_delete(msg_before)  # type: ignore[arg-type]
+
+        r1 = SimpleNamespace(id=1, name="RoleA", mention="<@&1>")
+        r2 = SimpleNamespace(id=2, name="RoleB", mention="<@&2>")
+        m_before = SimpleNamespace(
+            guild=guild, id=42, display_name="User", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/u.png"), roles=[r1]
+        )
+        m_after = SimpleNamespace(
+            guild=guild, id=42, display_name="User", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/u.png"), roles=[r2]
+        )
+        await bot.on_member_update(m_before, m_after)  # type: ignore[arg-type]
+        await bot.on_guild_role_delete(SimpleNamespace(guild=guild, id=2, name="RoleB"))  # type: ignore[arg-type]
+
+    asyncio.run(run_events())
+    assert [e.title for e in sent_embeds] == [
+        "✏️ Сообщение отредактировано",
+        "🗑️ Сообщение удалено",
+        "🎭 Изменение ролей",
+        "🗑️ Роль удалена",
+    ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 import logging
 import math
 import sys
@@ -10,6 +11,15 @@ from logging.handlers import RotatingFileHandler
 import discord
 from discord.ext import commands, tasks
 
+from audit_embeds import (
+    build_member_roles_embed,
+    build_message_delete_embed,
+    build_message_edit_embed,
+    build_role_delete_embed,
+    build_voice_join_embed,
+    build_voice_leave_embed,
+    build_voice_move_embed,
+)
 from config import BASE_DIR, BotConfig, load_config
 from embeds import (
     LOGO_ATTACHMENT_URL,
@@ -91,12 +101,15 @@ class PlayersRefreshView(discord.ui.View):
 class GModStatusBot(commands.Bot):
     def __init__(self, config: BotConfig) -> None:
         intents = discord.Intents.default()
+        intents.members = True
+        intents.message_content = True
         super().__init__(command_prefix=commands.when_mentioned, intents=intents)
         self.config = config
         self._last_presence_text: str | None = None
         self._live_status_message_id: int | None = None
         self._players_query_lock = asyncio.Lock()
         self._players_cache: tuple[float, ServerStatus] | None = None
+        self._voice_sessions: dict[tuple[int, int], float] = {}
         self._register_commands()
 
     async def query_server(self, *, include_players: bool = False) -> ServerStatus:
@@ -194,12 +207,162 @@ class GModStatusBot(commands.Bot):
             self.live_status_loop.start()
 
     async def on_ready(self) -> None:
+        now = time.monotonic()
+        for guild in self.guilds:
+            if self.config.guild_id and guild.id != self.config.guild_id:
+                continue
+            for vc in guild.voice_channels:
+                for member in vc.members:
+                    self._voice_sessions.setdefault((guild.id, member.id), now)
         logger.info(
             "Бот запущен как %s (id=%s). Отслеживаемый сервер: %s",
             self.user,
             self.user.id if self.user else "?",
             self.config.server_address,
         )
+
+    def _is_tracked_guild(self, guild: discord.Guild | None) -> bool:
+        if guild is None or self.config.log_channel_id is None:
+            return False
+        if self.config.guild_id and guild.id != self.config.guild_id:
+            return False
+        return True
+
+    async def _send_log_embed(self, guild: discord.Guild | None, embed: discord.Embed) -> None:
+        if not self._is_tracked_guild(guild) or self.config.log_channel_id is None:
+            return
+        channel_id = self.config.log_channel_id
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(channel_id)
+            except discord.DiscordException as exc:
+                logger.warning("Не удалось получить канал логов %s: %s", channel_id, exc)
+                return
+
+        if not isinstance(channel, discord.TextChannel):
+            logger.warning("Канал логов %s не является текстовым каналом.", channel_id)
+            return
+
+        try:
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except discord.DiscordException as exc:
+            logger.warning("Не удалось отправить лог в канал %s: %s", channel_id, exc)
+
+    async def _find_audit_actor(
+        self,
+        guild: discord.Guild,
+        action: discord.AuditLogAction,
+        *,
+        target_id: int,
+        channel_id: int | None = None,
+        max_age_seconds: float = 10.0,
+    ) -> discord.abc.User | None:
+        await asyncio.sleep(0.35)
+        now = datetime.now(UTC)
+        try:
+            async for entry in guild.audit_logs(limit=5, action=action):
+                if (now - entry.created_at).total_seconds() > max_age_seconds:
+                    break
+                entry_target = getattr(entry, "target", None)
+                if entry_target is None or getattr(entry_target, "id", None) != target_id:
+                    continue
+                if channel_id is not None:
+                    extra_ch = getattr(getattr(entry, "extra", None), "channel", None)
+                    if getattr(extra_ch, "id", None) != channel_id:
+                        continue
+                return entry.user
+        except discord.Forbidden:
+            return None
+        except discord.DiscordException as exc:
+            logger.debug("Ошибка чтения журнала аудита (%s): %s", action, exc)
+        return None
+
+    async def on_message_delete(self, message: discord.Message) -> None:
+        if message.author.bot or not self._is_tracked_guild(message.guild):
+            return
+        assert message.guild is not None
+        deleter = await self._find_audit_actor(
+            message.guild,
+            discord.AuditLogAction.message_delete,
+            target_id=message.author.id,
+            channel_id=message.channel.id,
+        )
+        embed = build_message_delete_embed(message, deleter=deleter)
+        await self._send_log_embed(message.guild, embed)
+
+    async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
+        if after.author.bot or not self._is_tracked_guild(after.guild):
+            return
+        if before.content == after.content:
+            return
+        embed = build_message_edit_embed(before, after)
+        await self._send_log_embed(after.guild, embed)
+
+    async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        if not self._is_tracked_guild(after.guild):
+            return
+        if before.roles == after.roles:
+            return
+        before_ids = {r.id for r in before.roles}
+        after_ids = {r.id for r in after.roles}
+        added_roles = [r for r in after.roles if r.id not in before_ids]
+        removed_roles = [r for r in before.roles if r.id not in after_ids]
+        if not added_roles and not removed_roles:
+            return
+
+        moderator = await self._find_audit_actor(
+            after.guild,
+            discord.AuditLogAction.member_role_update,
+            target_id=after.id,
+        )
+        embed = build_member_roles_embed(
+            after,
+            added_roles=added_roles,
+            removed_roles=removed_roles,
+            moderator=moderator,
+        )
+        await self._send_log_embed(after.guild, embed)
+
+    async def on_guild_role_delete(self, role: discord.Role) -> None:
+        if not self._is_tracked_guild(role.guild):
+            return
+        deleter = await self._find_audit_actor(
+            role.guild,
+            discord.AuditLogAction.role_delete,
+            target_id=role.id,
+        )
+        embed = build_role_delete_embed(role, deleter=deleter)
+        await self._send_log_embed(role.guild, embed)
+
+    async def on_voice_state_update(
+        self,
+        member: discord.Member,
+        before: discord.VoiceState,
+        after: discord.VoiceState,
+    ) -> None:
+        if member.bot or not self._is_tracked_guild(member.guild):
+            return
+        before_ch = before.channel
+        after_ch = after.channel
+        if before_ch == after_ch:
+            return
+
+        key = (member.guild.id, member.id)
+        if before_ch is None and after_ch is not None:
+            self._voice_sessions[key] = time.monotonic()
+            embed = build_voice_join_embed(member, after_ch)
+            await self._send_log_embed(member.guild, embed)
+        elif before_ch is not None and after_ch is None:
+            joined_at = self._voice_sessions.pop(key, None)
+            duration = (time.monotonic() - joined_at) if joined_at is not None else None
+            embed = build_voice_leave_embed(member, before_ch, duration_seconds=duration)
+            await self._send_log_embed(member.guild, embed)
+        elif before_ch is not None and after_ch is not None and before_ch.id != after_ch.id:
+            if key not in self._voice_sessions:
+                self._voice_sessions[key] = time.monotonic()
+            embed = build_voice_move_embed(member, before_ch, after_ch)
+            await self._send_log_embed(member.guild, embed)
 
     async def _upsert_channel_message(
         self,
