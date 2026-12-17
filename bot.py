@@ -348,13 +348,18 @@ class GModStatusBot(commands.Bot):
         self.add_view(PlayersRefreshView(self))
         self.add_view(RulesNotifyView(self))
 
-        if self.config.guild_id:
-            guild = discord.Object(id=self.config.guild_id)
-            self.tree.copy_global_to(guild=guild)
-            synced = await self.tree.sync(guild=guild)
-            logger.info(
-                "Синхронизировано %d slash-команд для guild=%s", len(synced), self.config.guild_id
+        target_guild_ids = list(
+            dict.fromkeys(
+                ([self.config.guild_id] if self.config.guild_id else [])
+                + list(self.config.extra_guild_ids)
             )
+        )
+        if target_guild_ids:
+            for gid in target_guild_ids:
+                guild = discord.Object(id=gid)
+                self.tree.copy_global_to(guild=guild)
+                synced = await self.tree.sync(guild=guild)
+                logger.info("Синхронизировано %d slash-команд для guild=%s", len(synced), gid)
             if self.application_id is not None:
                 stale_global = await self.tree.fetch_commands()
                 if stale_global:

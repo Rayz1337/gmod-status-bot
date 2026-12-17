@@ -29,6 +29,7 @@ class BotConfig:
     vk_channel_id: int | None = None
     vk_ping_everyone: bool = True
     vk_poll_interval: int = 60
+    extra_guild_ids: tuple[int, ...] = ()
 
     @property
     def server_address(self) -> str:
@@ -59,6 +60,21 @@ def _parse_bool(value: str | None, default: bool) -> bool:
     if value is None or not value.strip():
         return default
     return value.strip().lower() in {"1", "true", "yes", "da", "да", "on"}
+
+
+def _parse_int_list(value: str | None, name: str) -> tuple[int, ...]:
+    if value is None or not value.strip():
+        return ()
+    result: list[int] = []
+    for part in value.split(","):
+        stripped = part.strip()
+        if not stripped:
+            continue
+        try:
+            result.append(int(stripped))
+        except ValueError as exc:
+            raise ValueError(f"Элемент в {name} должен быть целым числом, получено: {part!r}") from exc
+    return tuple(dict.fromkeys(result))
 
 
 def load_config(env_path: Path | None = None, *, require_token: bool = True) -> BotConfig:
@@ -103,6 +119,7 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
     vk_ping_everyone = _parse_bool(os.getenv("VK_PING_EVERYONE"), True)
     vk_poll_interval = _parse_interval(os.getenv("VK_POLL_INTERVAL"), 60, "VK_POLL_INTERVAL")
     guild_id = _parse_optional_int(os.getenv("GUILD_ID"), "GUILD_ID")
+    extra_guild_ids = _parse_int_list(os.getenv("EXTRA_GUILD_IDS"), "EXTRA_GUILD_IDS")
 
     return BotConfig(
         discord_token=token,
@@ -122,4 +139,5 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         vk_ping_everyone=vk_ping_everyone,
         vk_poll_interval=vk_poll_interval,
         guild_id=guild_id,
+        extra_guild_ids=extra_guild_ids,
     )

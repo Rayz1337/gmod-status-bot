@@ -111,6 +111,7 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
         "VK_PING_EVERYONE",
         "VK_POLL_INTERVAL",
         "GUILD_ID",
+        "EXTRA_GUILD_IDS",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -126,6 +127,11 @@ def test_load_config_defaults_and_validation(tmp_path: Path, monkeypatch: pytest
     assert cfg.server_address == "46.174.54.203:27015"
     assert cfg.live_status_interval == 300
     assert cfg.live_status_channel_id is None
+    assert cfg.extra_guild_ids == ()
+
+    monkeypatch.setenv("EXTRA_GUILD_IDS", "111, 222, 111")
+    cfg_extra = load_config(env_path=env_file, require_token=False)
+    assert cfg_extra.extra_guild_ids == (111, 222)
 
 
 def test_load_config_invalid_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

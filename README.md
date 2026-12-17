@@ -90,13 +90,14 @@ VK_CHANNEL_ID=
 VK_PING_EVERYONE=true
 VK_POLL_INTERVAL=60
 GUILD_ID=
+EXTRA_GUILD_IDS=
 ```
 
 - `LIVE_STATUS_CHANNEL_ID` — ID канала для компактного автообновляемого лайв-статуса раз в 5 минут.
 - `LOG_CHANNEL_ID` — ID канала логов (нужны права на чтение канала, отправку, embed и `View Audit Log`).
 - `RULES_CHANNEL_ID` и `RULES_ROLE_ID` — ID канала для кнопки правил и ID выдаваемой роли (нужны `Manage Roles` и позиция роли бота выше целевой роли).
 - `VK_TOKEN`, `VK_DOMAIN`, `VK_CHANNEL_ID` — сервисный ключ VK, домен группы (`rpwayzer`) и ID канала для публикации новых постов (при `VK_PING_EVERYONE=true` добавляет `@everyone`, требуются права `Mention Everyone`).
-- `GUILD_ID` — ID Discord-сервера для мгновенной синхронизации slash-команд.
+- `GUILD_ID` — ID основного Discord-сервера; `EXTRA_GUILD_IDS` — дополнительные серверы (через запятую) для синхронизации slash-команд.
 
 ---
 
