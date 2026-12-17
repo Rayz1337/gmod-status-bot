@@ -590,10 +590,7 @@ class GModStatusBot(commands.Bot):
             logger.warning("Ошибка получения постов ВК (%s): %s", self.config.vk_domain, exc)
             return
 
-        if not posts:
-            return
-
-        max_post_id = max(post.post_id for post in posts)
+        max_post_id = max((post.post_id for post in posts), default=0)
         if self._vk_last_post_id is None:
             self._vk_last_post_id = max_post_id
             save_last_vk_post_id(VK_STATE_FILE, max_post_id)
@@ -602,6 +599,9 @@ class GModStatusBot(commands.Bot):
                 self.config.vk_domain,
                 max_post_id,
             )
+            return
+
+        if not posts:
             return
 
         new_posts = sorted(

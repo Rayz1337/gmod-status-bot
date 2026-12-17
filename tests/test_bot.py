@@ -746,3 +746,27 @@ def test_vk_feed_loop_seeds_first_run_then_posts_new(tmp_path: Path) -> None:
         assert kwargs["allowed_mentions"].everyone is True
         assert kwargs["embed"].description == "New!"
         assert load_last_vk_post_id(state_file) == 101
+
+
+def test_vk_feed_loop_seeds_zero_on_empty_group_then_posts_first(tmp_path: Path) -> None:
+    state_file = tmp_path / "vk_state_empty.json"
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock()
+
+    p_first = VkPost(post_id=1, owner_id=-244322375, date=1700000200, text="First!", url="https://vk.com/wall-244322375_1")
+
+    with patch("bot.VK_STATE_FILE", state_file):
+        bot = GModStatusBot(
+            _make_config(vk_token="tok", vk_channel_id=1583110708563021935, vk_ping_everyone=True)
+        )
+        bot.get_channel = MagicMock(return_value=channel)
+
+        with patch("bot.fetch_vk_posts", new=AsyncMock(return_value=[])):
+            asyncio.run(bot.vk_feed_loop.coro(bot))
+        channel.send.assert_not_awaited()
+        assert load_last_vk_post_id(state_file) == 0
+
+        with patch("bot.fetch_vk_posts", new=AsyncMock(return_value=[p_first])):
+            asyncio.run(bot.vk_feed_loop.coro(bot))
+        channel.send.assert_awaited_once()
+        assert load_last_vk_post_id(state_file) == 1
