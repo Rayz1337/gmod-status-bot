@@ -304,7 +304,6 @@ def test_bot_registers_slash_commands() -> None:
         "online",
         "players",
         "promo",
-        "stats",
     }
 
 

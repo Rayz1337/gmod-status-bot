@@ -485,32 +485,6 @@ class GModStatusBot(commands.Bot):
                     ephemeral=True,
                 )
 
-        if self.config.enable_stats:
-            @self.tree.command(
-                name="stats",
-                description="Показать график и статистику онлайна сервера",
-            )
-            @app_commands.rename(period="период")
-            @app_commands.describe(period="Период для графика онлайна")
-            @app_commands.choices(
-                period=[
-                    app_commands.Choice(name="24 часа", value=24),
-                    app_commands.Choice(name="7 дней", value=168),
-                    app_commands.Choice(name="30 дней", value=720),
-                ]
-            )
-            async def stats_cmd(
-                interaction: discord.Interaction,
-                period: app_commands.Choice[int] | None = None,
-            ) -> None:
-                if not await self._ensure_commands_channel(interaction):
-                    return
-                await interaction.response.defer()
-                period_hours = period.value if period is not None else 24
-                embed, files = await self.build_stats_payload(period_hours)
-                view = StatsPeriodView(self, active_hours=period_hours)
-                await interaction.followup.send(embed=embed, files=files, view=view)
-
     async def setup_hook(self) -> None:
         self.add_view(PlayersRefreshView(self))
         self.add_view(RulesNotifyView(self))
