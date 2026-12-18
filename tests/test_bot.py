@@ -1214,3 +1214,85 @@ def test_stats_store_and_chart_and_embed(tmp_path: Path) -> None:
         assert buttons[0].style == discord.ButtonStyle.secondary
 
     asyncio.run(check_view())
+
+
+def test_staff_role_sync_add_remove_and_member_leave() -> None:
+    from role_sync import (
+        STAFF_ROLE_MAPPING,
+        STAFF_SYNC_SOURCE_GUILD_ID,
+        STAFF_SYNC_TARGET_GUILD_ID,
+        compute_target_role_diff,
+    )
+
+    # Pure diff calculation
+    add_ids, remove_ids = compute_target_role_diff(
+        {435257064290516992, 1280141486905888779},  # Helper + Forum
+        {882627871078776852, 999999},               # Moder (stale) + unrelated role
+    )
+    assert add_ids == [882627512750981150, 935495335541882910]
+    assert remove_ids == [882627871078776852]
+
+    bot = GModStatusBot(_make_config(guild_id=STAFF_SYNC_TARGET_GUILD_ID))
+
+    target_roles = {
+        target_id: SimpleNamespace(id=target_id, name=f"role_{target_id}")
+        for target_id in STAFF_ROLE_MAPPING.values()
+    }
+    unrelated_role = SimpleNamespace(id=111111, name="Player")
+
+    target_member = MagicMock()
+    target_member.id = 777
+    target_member.bot = False
+    target_member.roles = [unrelated_role, target_roles[882627871078776852]]
+    target_member.add_roles = AsyncMock()
+    target_member.remove_roles = AsyncMock()
+
+    target_guild = MagicMock(spec=discord.Guild)
+    target_guild.id = STAFF_SYNC_TARGET_GUILD_ID
+    target_guild.get_member = MagicMock(return_value=target_member)
+    target_guild.get_role = MagicMock(side_effect=lambda rid: target_roles.get(rid))
+
+    source_guild = MagicMock(spec=discord.Guild)
+    source_guild.id = STAFF_SYNC_SOURCE_GUILD_ID
+
+    bot.get_guild = MagicMock(  # type: ignore[method-assign]
+        side_effect=lambda gid: (
+            target_guild
+            if gid == STAFF_SYNC_TARGET_GUILD_ID
+            else (source_guild if gid == STAFF_SYNC_SOURCE_GUILD_ID else None)
+        )
+    )
+
+    async def run_sync() -> None:
+        # 1. Admin role added & Moder removed on source guild
+        src_before = SimpleNamespace(
+            id=777,
+            bot=False,
+            guild=source_guild,
+            roles=[SimpleNamespace(id=435256829522477076)],
+        )
+        src_after = SimpleNamespace(
+            id=777,
+            bot=False,
+            guild=source_guild,
+            roles=[SimpleNamespace(id=435256571845410818)],
+        )
+        await bot.on_member_update(src_before, src_after)  # type: ignore[arg-type]
+
+        target_member.add_roles.assert_awaited_once()
+        assert target_member.add_roles.await_args.args == (target_roles[882627944063856750],)
+        target_member.remove_roles.assert_awaited_once()
+        assert target_member.remove_roles.await_args.args == (target_roles[882627871078776852],)
+
+        # Simulate target_member now having Admin + unrelated role
+        target_member.add_roles.reset_mock()
+        target_member.remove_roles.reset_mock()
+        target_member.roles = [unrelated_role, target_roles[882627944063856750]]
+
+        # 2. Member kicked/leaves source guild -> all synced roles removed, unrelated kept
+        await bot.on_member_remove(src_after)  # type: ignore[arg-type]
+        target_member.add_roles.assert_not_awaited()
+        target_member.remove_roles.assert_awaited_once()
+        assert target_member.remove_roles.await_args.args == (target_roles[882627944063856750],)
+
+    asyncio.run(run_sync())

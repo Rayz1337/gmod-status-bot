@@ -46,6 +46,13 @@ from embeds import (
     build_vk_post_embed,
 )
 from gmod_query import ServerStatus, fetch_server_status
+from role_sync import (
+    MANAGED_SOURCE_ROLE_IDS,
+    MANAGED_TARGET_ROLE_IDS,
+    STAFF_SYNC_SOURCE_GUILD_ID,
+    STAFF_SYNC_TARGET_GUILD_ID,
+    compute_target_role_diff,
+)
 from stats_chart import render_online_chart
 from stats_store import get_stats_summary, record_sample
 from vk_feed import fetch_vk_posts, load_last_vk_post_id, save_last_vk_post_id
@@ -271,6 +278,7 @@ class GModStatusBot(commands.Bot):
         self._voice_sessions: dict[tuple[int, int], float] = {}
         self._recent_bans: dict[tuple[int, int], float] = {}
         self._rules_message_checked = False
+        self._staff_roles_synced = False
         self._vk_last_post_id: int | None = load_last_vk_post_id(VK_STATE_FILE)
         self._last_stats_sample_ts: float = 0.0
         self._register_commands()
@@ -560,6 +568,102 @@ class GModStatusBot(commands.Bot):
         if not self._rules_message_checked:
             self._rules_message_checked = True
             await self._ensure_rules_message()
+        if not self._staff_roles_synced:
+            self._staff_roles_synced = True
+            await self._reconcile_all_staff_roles()
+
+    async def _get_or_fetch_member(
+        self, guild: discord.Guild, user_id: int
+    ) -> discord.Member | None:
+        member = guild.get_member(user_id)
+        if member is not None:
+            return member
+        try:
+            return await guild.fetch_member(user_id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return None
+
+    async def _sync_staff_roles_for_user(
+        self,
+        user_id: int,
+        *,
+        source_role_ids: set[int] | frozenset[int] | None = None,
+    ) -> None:
+        target_guild = self.get_guild(STAFF_SYNC_TARGET_GUILD_ID)
+        if target_guild is None:
+            return
+
+        target_member = await self._get_or_fetch_member(target_guild, user_id)
+        if target_member is None or target_member.bot:
+            return
+
+        if source_role_ids is None:
+            source_guild = self.get_guild(STAFF_SYNC_SOURCE_GUILD_ID)
+            if source_guild is None:
+                return
+            source_member = await self._get_or_fetch_member(source_guild, user_id)
+            if source_member is None:
+                source_role_ids = frozenset()
+            else:
+                source_role_ids = {r.id for r in source_member.roles}
+
+        current_target_ids = {r.id for r in target_member.roles}
+        add_ids, remove_ids = compute_target_role_diff(source_role_ids, current_target_ids)
+        if not add_ids and not remove_ids:
+            return
+
+        roles_to_add = [r for rid in add_ids if (r := target_guild.get_role(rid)) is not None]
+        roles_to_remove = [
+            r for rid in remove_ids if (r := target_guild.get_role(rid)) is not None
+        ]
+        reason = f"Синхронизация ролей с сервером администрации ({STAFF_SYNC_SOURCE_GUILD_ID})"
+
+        try:
+            if roles_to_add:
+                await target_member.add_roles(*roles_to_add, reason=reason)
+                logger.info(
+                    "Синхронизация ролей: выданы %s пользователю %s (%s)",
+                    [r.name for r in roles_to_add],
+                    target_member,
+                    target_member.id,
+                )
+            if roles_to_remove:
+                await target_member.remove_roles(*roles_to_remove, reason=reason)
+                logger.info(
+                    "Синхронизация ролей: сняты %s у пользователя %s (%s)",
+                    [r.name for r in roles_to_remove],
+                    target_member,
+                    target_member.id,
+                )
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            logger.warning(
+                "Не удалось синхронизировать роли пользователю %s (%s): %s",
+                target_member,
+                target_member.id,
+                exc,
+            )
+
+    async def _reconcile_all_staff_roles(self) -> None:
+        source_guild = self.get_guild(STAFF_SYNC_SOURCE_GUILD_ID)
+        target_guild = self.get_guild(STAFF_SYNC_TARGET_GUILD_ID)
+        if source_guild is None or target_guild is None:
+            return
+
+        checked_ids: set[int] = set()
+        for member in list(source_guild.members):
+            if member.bot:
+                continue
+            checked_ids.add(member.id)
+            await self._sync_staff_roles_for_user(
+                member.id,
+                source_role_ids={r.id for r in member.roles},
+            )
+
+        for member in list(target_guild.members):
+            if member.bot or member.id in checked_ids:
+                continue
+            if any(r.id in MANAGED_TARGET_ROLE_IDS for r in member.roles):
+                await self._sync_staff_roles_for_user(member.id, source_role_ids=frozenset())
 
     async def _ensure_rules_message(self) -> None:
         channel_id = self.config.rules_channel_id
@@ -714,6 +818,16 @@ class GModStatusBot(commands.Bot):
         await self._send_log_embed(after.guild, embed)
 
     async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        if (
+            after.guild.id == STAFF_SYNC_SOURCE_GUILD_ID
+            and not getattr(after, "bot", False)
+            and before.roles != after.roles
+        ):
+            before_ids = {r.id for r in before.roles}
+            after_ids = {r.id for r in after.roles}
+            if (before_ids ^ after_ids) & MANAGED_SOURCE_ROLE_IDS:
+                await self._sync_staff_roles_for_user(after.id, source_role_ids=after_ids)
+
         if not self._is_tracked_guild(after.guild):
             return
 
@@ -775,12 +889,26 @@ class GModStatusBot(commands.Bot):
                 await self._send_log_embed(after.guild, embed)
 
     async def on_member_join(self, member: discord.Member) -> None:
+        if not getattr(member, "bot", False):
+            if member.guild.id == STAFF_SYNC_TARGET_GUILD_ID:
+                await self._sync_staff_roles_for_user(member.id)
+            elif member.guild.id == STAFF_SYNC_SOURCE_GUILD_ID:
+                await self._sync_staff_roles_for_user(
+                    member.id, source_role_ids={r.id for r in member.roles}
+                )
+
         if not self._is_tracked_guild(member.guild):
             return
         embed = build_member_join_embed(member)
         await self._send_log_embed(member.guild, embed)
 
     async def on_member_remove(self, member: discord.Member) -> None:
+        if (
+            member.guild.id == STAFF_SYNC_SOURCE_GUILD_ID
+            and not getattr(member, "bot", False)
+        ):
+            await self._sync_staff_roles_for_user(member.id, source_role_ids=frozenset())
+
         if not self._is_tracked_guild(member.guild):
             return
         kick_audit = await self._find_audit_entry(
