@@ -32,6 +32,7 @@ class BotConfig:
     extra_guild_ids: tuple[int, ...] = ()
     promo_allowed_user_ids: tuple[int, ...] = ()
     commands_channel_id: int | None = None
+    enable_stats: bool = False
 
     @property
     def server_address(self) -> str:
@@ -128,6 +129,7 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
     commands_channel_id = _parse_optional_int(
         os.getenv("COMMANDS_CHANNEL_ID"), "COMMANDS_CHANNEL_ID"
     )
+    enable_stats = _parse_bool(os.getenv("ENABLE_STATS"), False)
 
     return BotConfig(
         discord_token=token,
@@ -150,4 +152,5 @@ def load_config(env_path: Path | None = None, *, require_token: bool = True) -> 
         extra_guild_ids=extra_guild_ids,
         promo_allowed_user_ids=promo_allowed_user_ids,
         commands_channel_id=commands_channel_id,
+        enable_stats=enable_stats,
     )

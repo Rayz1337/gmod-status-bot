@@ -477,35 +477,37 @@ class GModStatusBot(commands.Bot):
                     ephemeral=True,
                 )
 
-        @self.tree.command(
-            name="stats",
-            description="Показать график и статистику онлайна сервера",
-        )
-        @app_commands.rename(period="период")
-        @app_commands.describe(period="Период для графика онлайна")
-        @app_commands.choices(
-            period=[
-                app_commands.Choice(name="24 часа", value=24),
-                app_commands.Choice(name="7 дней", value=168),
-                app_commands.Choice(name="30 дней", value=720),
-            ]
-        )
-        async def stats_cmd(
-            interaction: discord.Interaction,
-            period: app_commands.Choice[int] | None = None,
-        ) -> None:
-            if not await self._ensure_commands_channel(interaction):
-                return
-            await interaction.response.defer()
-            period_hours = period.value if period is not None else 24
-            embed, files = await self.build_stats_payload(period_hours)
-            view = StatsPeriodView(self, active_hours=period_hours)
-            await interaction.followup.send(embed=embed, files=files, view=view)
+        if self.config.enable_stats:
+            @self.tree.command(
+                name="stats",
+                description="Показать график и статистику онлайна сервера",
+            )
+            @app_commands.rename(period="период")
+            @app_commands.describe(period="Период для графика онлайна")
+            @app_commands.choices(
+                period=[
+                    app_commands.Choice(name="24 часа", value=24),
+                    app_commands.Choice(name="7 дней", value=168),
+                    app_commands.Choice(name="30 дней", value=720),
+                ]
+            )
+            async def stats_cmd(
+                interaction: discord.Interaction,
+                period: app_commands.Choice[int] | None = None,
+            ) -> None:
+                if not await self._ensure_commands_channel(interaction):
+                    return
+                await interaction.response.defer()
+                period_hours = period.value if period is not None else 24
+                embed, files = await self.build_stats_payload(period_hours)
+                view = StatsPeriodView(self, active_hours=period_hours)
+                await interaction.followup.send(embed=embed, files=files, view=view)
 
     async def setup_hook(self) -> None:
         self.add_view(PlayersRefreshView(self))
         self.add_view(RulesNotifyView(self))
-        self.add_view(StatsPeriodView(self))
+        if self.config.enable_stats:
+            self.add_view(StatsPeriodView(self))
 
         target_guild_ids = list(
             dict.fromkeys(
@@ -955,10 +957,13 @@ class GModStatusBot(commands.Bot):
                 await self.change_presence(status=discord_status, activity=activity)
                 self._last_presence_text = presence_text
 
-            now_ts = time.time()
-            if now_ts - self._last_stats_sample_ts >= STATS_SAMPLE_INTERVAL_SECONDS:
-                await asyncio.to_thread(record_sample, STATS_DB_FILE, status, ts=int(now_ts))
-                self._last_stats_sample_ts = now_ts
+            if self.config.enable_stats:
+                now_ts = time.time()
+                if now_ts - self._last_stats_sample_ts >= STATS_SAMPLE_INTERVAL_SECONDS:
+                    await asyncio.to_thread(
+                        record_sample, STATS_DB_FILE, status, ts=int(now_ts)
+                    )
+                    self._last_stats_sample_ts = now_ts
         except Exception as exc:
             logger.exception("Ошибка в цикле обновления статуса: %s", exc)
 

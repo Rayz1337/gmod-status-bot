@@ -70,6 +70,7 @@ def _make_config(
     guild_id: int | None = None,
     promo_allowed_user_ids: tuple[int, ...] = (),
     commands_channel_id: int | None = None,
+    enable_stats: bool = False,
 ) -> BotConfig:
     return BotConfig(
         discord_token="dummy-token",
@@ -89,6 +90,7 @@ def _make_config(
         guild_id=guild_id,
         promo_allowed_user_ids=promo_allowed_user_ids,
         commands_channel_id=commands_channel_id,
+        enable_stats=enable_stats,
     )
 
 
@@ -290,9 +292,20 @@ def test_embeds_and_presence_formatting() -> None:
 
 
 def test_bot_registers_slash_commands() -> None:
-    bot = GModStatusBot(_make_config())
-    command_names = {cmd.name for cmd in bot.tree.get_commands()}
-    assert command_names == {"online", "players", "promo", "stats"}
+    bot_disabled = GModStatusBot(_make_config())
+    assert {cmd.name for cmd in bot_disabled.tree.get_commands()} == {
+        "online",
+        "players",
+        "promo",
+    }
+
+    bot_enabled = GModStatusBot(_make_config(enable_stats=True))
+    assert {cmd.name for cmd in bot_enabled.tree.get_commands()} == {
+        "online",
+        "players",
+        "promo",
+        "stats",
+    }
 
 
 def test_upsert_channel_message_creates_then_edits() -> None:
