@@ -80,6 +80,39 @@ def build_message_delete_embed(
     return embed
 
 
+def build_bulk_message_delete_embed(
+    messages: list[discord.Message],
+    channel: discord.abc.GuildChannel,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="🧹 Массовое удаление сообщений",
+        color=RED_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    embed.add_field(name="Канал", value=channel.mention, inline=True)
+    embed.add_field(name="Удалено", value=f"**{len(messages)}** сообщ.", inline=True)
+
+    preview_lines: list[str] = []
+    sorted_msgs = sorted(
+        (m for m in messages if not getattr(m.author, "bot", False)),
+        key=lambda m: getattr(m, "id", 0),
+    )
+    for msg in sorted_msgs[-15:]:
+        author_name = getattr(msg.author, "display_name", str(msg.author))
+        content = _format_message_content(msg).replace("\n", " ")
+        if len(content) > 80:
+            content = content[:77] + "..."
+        preview_lines.append(f"**{author_name}**: {content}")
+
+    if preview_lines:
+        embed.add_field(
+            name="Последние сообщения",
+            value=truncate_field("\n".join(preview_lines)),
+            inline=False,
+        )
+    return embed
+
+
 def build_message_edit_embed(
     before: discord.Message,
     after: discord.Message,
@@ -131,6 +164,61 @@ def build_member_roles_embed(
             value=truncate_field(" ".join(role.mention for role in removed_roles)),
             inline=False,
         )
+    return embed
+
+
+def build_member_nick_embed(
+    member: discord.Member,
+    *,
+    before_nick: str | None,
+    after_nick: str | None,
+    moderator: discord.abc.User | None = None,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="🏷️ Изменение никнейма",
+        color=BLUE_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, member)
+
+    if moderator is None:
+        actor_text = "Неизвестно"
+    elif moderator.id == member.id:
+        actor_text = "Сам участник"
+    else:
+        actor_text = moderator.mention
+
+    embed.add_field(name="Участник", value=member.mention, inline=True)
+    embed.add_field(name="Изменил", value=actor_text, inline=True)
+    embed.add_field(
+        name="Было",
+        value=truncate_field(before_nick) if before_nick else "*Не установлен*",
+        inline=False,
+    )
+    embed.add_field(
+        name="Стало",
+        value=truncate_field(after_nick) if after_nick else "*Сброшен*",
+        inline=False,
+    )
+    return embed
+
+
+def build_role_create_embed(
+    role: discord.Role,
+    *,
+    creator: discord.abc.User | None = None,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="✨ Роль создана",
+        color=GREEN_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    embed.add_field(name="Роль", value=role.mention, inline=True)
+    embed.add_field(
+        name="Создал",
+        value=creator.mention if creator is not None else "Неизвестно",
+        inline=True,
+    )
     return embed
 
 
@@ -290,4 +378,80 @@ def build_member_ban_embed(
     )
     if reason:
         embed.add_field(name="Причина", value=truncate_field(reason), inline=False)
+    return embed
+
+
+def build_member_unban_embed(
+    user: discord.abc.User,
+    *,
+    moderator: discord.abc.User | None = None,
+    reason: str | None = None,
+) -> discord.Embed:
+    embed = discord.Embed(
+        title="🔓 Разбан на сервере",
+        color=GREEN_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, user)
+    embed.add_field(name="Пользователь", value=user.mention, inline=True)
+    embed.add_field(
+        name="Разбанил",
+        value=moderator.mention if moderator is not None else "Неизвестно",
+        inline=True,
+    )
+    if reason:
+        embed.add_field(name="Причина", value=truncate_field(reason), inline=False)
+    return embed
+
+
+def build_member_join_embed(member: discord.Member) -> discord.Embed:
+    embed = discord.Embed(
+        title="📥 Участник присоединился",
+        color=GREEN_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, member)
+    embed.add_field(
+        name="Участник",
+        value=f"{member.mention} (`{member.id}`)",
+        inline=True,
+    )
+    created_at = getattr(member, "created_at", None)
+    if created_at is not None:
+        ts = int(created_at.timestamp())
+        embed.add_field(name="Аккаунт создан", value=f"<t:{ts}:f> (<t:{ts}:R>)", inline=True)
+    member_count = getattr(getattr(member, "guild", None), "member_count", None)
+    if member_count is not None:
+        embed.add_field(name="На сервере", value=str(member_count), inline=True)
+    return embed
+
+
+def build_member_leave_embed(member: discord.Member) -> discord.Embed:
+    embed = discord.Embed(
+        title="📤 Участник покинул сервер",
+        color=RED_COLOR,
+        timestamp=datetime.now(UTC),
+    )
+    _set_member_author(embed, member)
+    embed.add_field(
+        name="Участник",
+        value=f"{member.mention} (`{member.id}`)",
+        inline=True,
+    )
+    joined_at = getattr(member, "joined_at", None)
+    if joined_at is not None:
+        ts = int(joined_at.timestamp())
+        embed.add_field(name="Был на сервере с", value=f"<t:{ts}:f> (<t:{ts}:R>)", inline=True)
+
+    roles = [
+        r.mention
+        for r in getattr(member, "roles", ())
+        if getattr(r, "name", "") != "@everyone"
+    ]
+    if roles:
+        embed.add_field(
+            name="Роли",
+            value=truncate_field(" ".join(roles)),
+            inline=False,
+        )
     return embed

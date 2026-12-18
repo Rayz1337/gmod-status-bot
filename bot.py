@@ -13,12 +13,18 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from audit_embeds import (
+    build_bulk_message_delete_embed,
     build_member_ban_embed,
+    build_member_join_embed,
     build_member_kick_embed,
+    build_member_leave_embed,
+    build_member_nick_embed,
     build_member_roles_embed,
     build_member_timeout_embed,
+    build_member_unban_embed,
     build_message_delete_embed,
     build_message_edit_embed,
+    build_role_create_embed,
     build_role_delete_embed,
     build_voice_join_embed,
     build_voice_leave_embed,
@@ -192,6 +198,7 @@ class GModStatusBot(commands.Bot):
         self._players_query_lock = asyncio.Lock()
         self._players_cache: tuple[float, ServerStatus] | None = None
         self._voice_sessions: dict[tuple[int, int], float] = {}
+        self._recent_bans: dict[tuple[int, int], float] = {}
         self._rules_message_checked = False
         self._vk_last_post_id: int | None = load_last_vk_post_id(VK_STATE_FILE)
         self._register_commands()
@@ -562,6 +569,17 @@ class GModStatusBot(commands.Bot):
         embed = build_message_delete_embed(message, deleter=deleter)
         await self._send_log_embed(message.guild, embed)
 
+    async def on_bulk_message_delete(self, messages: list[discord.Message]) -> None:
+        if not messages:
+            return
+        first = messages[0]
+        if not self._is_tracked_guild(first.guild):
+            return
+        if not isinstance(first.channel, discord.abc.GuildChannel):
+            return
+        embed = build_bulk_message_delete_embed(messages, first.channel)
+        await self._send_log_embed(first.guild, embed)
+
     async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
         if after.author.bot or not self._is_tracked_guild(after.guild):
             return
@@ -593,6 +611,23 @@ class GModStatusBot(commands.Bot):
                 )
                 await self._send_log_embed(after.guild, embed)
 
+        before_nick = getattr(before, "nick", None)
+        after_nick = getattr(after, "nick", None)
+        if before_nick != after_nick:
+            audit_nick = await self._find_audit_entry(
+                after.guild,
+                discord.AuditLogAction.member_update,
+                target_id=after.id,
+            )
+            moderator = audit_nick[0] if audit_nick is not None else None
+            embed = build_member_nick_embed(
+                after,
+                before_nick=before_nick,
+                after_nick=after_nick,
+                moderator=moderator,
+            )
+            await self._send_log_embed(after.guild, embed)
+
         before_timeout = getattr(before, "timed_out_until", None)
         after_timeout = getattr(after, "timed_out_until", None)
         if before_timeout != after_timeout:
@@ -614,22 +649,50 @@ class GModStatusBot(commands.Bot):
                 )
                 await self._send_log_embed(after.guild, embed)
 
+    async def on_member_join(self, member: discord.Member) -> None:
+        if not self._is_tracked_guild(member.guild):
+            return
+        embed = build_member_join_embed(member)
+        await self._send_log_embed(member.guild, embed)
+
     async def on_member_remove(self, member: discord.Member) -> None:
         if not self._is_tracked_guild(member.guild):
             return
-        audit = await self._find_audit_entry(
+        kick_audit = await self._find_audit_entry(
             member.guild,
             discord.AuditLogAction.kick,
             target_id=member.id,
         )
-        if audit is None:
+        if kick_audit is not None:
+            embed = build_member_kick_embed(member, moderator=kick_audit[0], reason=kick_audit[1])
+            await self._send_log_embed(member.guild, embed)
             return
-        embed = build_member_kick_embed(member, moderator=audit[0], reason=audit[1])
+
+        ban_key = (member.guild.id, member.id)
+        ban_ts = self._recent_bans.get(ban_key)
+        if ban_ts is not None and (time.monotonic() - ban_ts) < 15.0:
+            return
+        ban_audit = await self._find_audit_entry(
+            member.guild,
+            discord.AuditLogAction.ban,
+            target_id=member.id,
+        )
+        if ban_audit is not None:
+            return
+
+        embed = build_member_leave_embed(member)
         await self._send_log_embed(member.guild, embed)
 
     async def on_member_ban(self, guild: discord.Guild, user: discord.abc.User) -> None:
         if not self._is_tracked_guild(guild):
             return
+        now = time.monotonic()
+        if len(self._recent_bans) > 100:
+            self._recent_bans = {
+                k: ts for k, ts in self._recent_bans.items() if (now - ts) < 60.0
+            }
+        self._recent_bans[(guild.id, user.id)] = now
+
         audit = await self._find_audit_entry(
             guild,
             discord.AuditLogAction.ban,
@@ -639,6 +702,30 @@ class GModStatusBot(commands.Bot):
         reason = audit[1] if audit is not None else None
         embed = build_member_ban_embed(user, moderator=moderator, reason=reason)
         await self._send_log_embed(guild, embed)
+
+    async def on_member_unban(self, guild: discord.Guild, user: discord.abc.User) -> None:
+        if not self._is_tracked_guild(guild):
+            return
+        audit = await self._find_audit_entry(
+            guild,
+            discord.AuditLogAction.unban,
+            target_id=user.id,
+        )
+        moderator = audit[0] if audit is not None else None
+        reason = audit[1] if audit is not None else None
+        embed = build_member_unban_embed(user, moderator=moderator, reason=reason)
+        await self._send_log_embed(guild, embed)
+
+    async def on_guild_role_create(self, role: discord.Role) -> None:
+        if not self._is_tracked_guild(role.guild):
+            return
+        creator = await self._find_audit_actor(
+            role.guild,
+            discord.AuditLogAction.role_create,
+            target_id=role.id,
+        )
+        embed = build_role_create_embed(role, creator=creator)
+        await self._send_log_embed(role.guild, embed)
 
     async def on_guild_role_delete(self, role: discord.Role) -> None:
         if not self._is_tracked_guild(role.guild):

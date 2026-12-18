@@ -10,12 +10,18 @@ import discord
 import pytest
 
 from audit_embeds import (
+    build_bulk_message_delete_embed,
     build_member_ban_embed,
+    build_member_join_embed,
     build_member_kick_embed,
+    build_member_leave_embed,
+    build_member_nick_embed,
     build_member_roles_embed,
     build_member_timeout_embed,
+    build_member_unban_embed,
     build_message_delete_embed,
     build_message_edit_embed,
+    build_role_create_embed,
     build_role_delete_embed,
     build_voice_join_embed,
     build_voice_leave_embed,
@@ -987,7 +993,7 @@ def test_moderation_audit_embeds_and_listeners() -> None:
         await bot.on_member_update(m_before, m_after)  # type: ignore[arg-type]
         await bot.on_member_update(m_after, m_before)  # type: ignore[arg-type]
 
-        # Normal leave (no kick audit entry) must NOT send kick log
+        # Normal leave (no kick/ban audit entry) logs member leave
         bot._find_audit_entry = AsyncMock(return_value=None)  # type: ignore[method-assign]
         await bot.on_member_remove(m_before)  # type: ignore[arg-type]
 
@@ -995,14 +1001,118 @@ def test_moderation_audit_embeds_and_listeners() -> None:
         bot._find_audit_entry = AsyncMock(return_value=(mod, "Оскорбления"))  # type: ignore[method-assign]
         await bot.on_member_remove(m_before)  # type: ignore[arg-type]
 
-        # Ban
+        # Ban followed by on_member_remove must NOT double-log a leave
         bot._find_audit_entry = AsyncMock(return_value=(mod, "Читы"))  # type: ignore[method-assign]
         await bot.on_member_ban(guild, user)  # type: ignore[arg-type]
+        bot._find_audit_entry = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        await bot.on_member_remove(m_before)  # type: ignore[arg-type]
+
+        # Unban
+        bot._find_audit_entry = AsyncMock(return_value=(mod, "Амнистия"))  # type: ignore[method-assign]
+        await bot.on_member_unban(guild, user)  # type: ignore[arg-type]
 
     asyncio.run(run_mod_events())
     assert [e.title for e in sent_embeds] == [
         "⏳ Выдан таймаут",
         "🔊 Таймаут снят",
+        "📤 Участник покинул сервер",
         "👢 Кик с сервера",
         "🔨 Бан на сервере",
+        "🔓 Разбан на сервере",
+    ]
+
+
+def test_extended_audit_logs_nick_join_leave_bulk_role_create() -> None:
+    now = datetime.now(UTC)
+    guild = SimpleNamespace(id=1, member_count=420)
+    member = SimpleNamespace(
+        id=42,
+        bot=False,
+        guild=guild,
+        display_name="Player",
+        mention="<@42>",
+        display_avatar=SimpleNamespace(url="https://example.com/p.png"),
+        created_at=now - timedelta(days=30),
+        joined_at=now - timedelta(days=5),
+        roles=[
+            SimpleNamespace(id=1, name="@everyone", mention="@everyone"),
+            SimpleNamespace(id=2, name="VIP", mention="<@&2>"),
+        ],
+    )
+    mod = SimpleNamespace(id=99, mention="<@99>")
+
+    join_e = build_member_join_embed(member)  # type: ignore[arg-type]
+    assert join_e.title == "📥 Участник присоединился"
+    assert {f.name: f.value for f in join_e.fields}["На сервере"] == "420"
+
+    leave_e = build_member_leave_embed(member)  # type: ignore[arg-type]
+    assert leave_e.title == "📤 Участник покинул сервер"
+    assert {f.name: f.value for f in leave_e.fields}["Роли"] == "<@&2>"
+
+    self_nick_e = build_member_nick_embed(
+        member,  # type: ignore[arg-type]
+        before_nick=None,
+        after_nick="NewNick",
+        moderator=member,  # type: ignore[arg-type]
+    )
+    assert self_nick_e.title == "🏷️ Изменение никнейма"
+    nick_fields = {f.name: f.value for f in self_nick_e.fields}
+    assert nick_fields["Изменил"] == "Сам участник"
+    assert nick_fields["Было"] == "*Не установлен*"
+    assert nick_fields["Стало"] == "NewNick"
+
+    unban_e = build_member_unban_embed(member, moderator=mod, reason="Апелляция")  # type: ignore[arg-type]
+    assert unban_e.title == "🔓 Разбан на сервере"
+    assert {f.name: f.value for f in unban_e.fields}["Разбанил"] == "<@99>"
+
+    role_e = build_role_create_embed(
+        SimpleNamespace(id=7, mention="<@&7>"),  # type: ignore[arg-type]
+        creator=mod,  # type: ignore[arg-type]
+    )
+    assert role_e.title == "✨ Роль создана"
+
+    ch = MagicMock(spec=discord.TextChannel)
+    ch.mention = "<#55>"
+    msgs = [
+        SimpleNamespace(id=1, guild=guild, channel=ch, author=member, content="раз", attachments=[], stickers=[]),
+        SimpleNamespace(id=2, guild=guild, channel=ch, author=member, content="два", attachments=[], stickers=[]),
+    ]
+    bulk_e = build_bulk_message_delete_embed(msgs, ch)  # type: ignore[arg-type]
+    assert bulk_e.title == "🧹 Массовое удаление сообщений"
+    bulk_fields = {f.name: f.value for f in bulk_e.fields}
+    assert "2" in bulk_fields["Удалено"]
+    assert "**Player**: раз" in bulk_fields["Последние сообщения"]
+
+    bot = GModStatusBot(_make_config(log_channel_id=1295805998333952050, guild_id=1))
+    sent_embeds: list[discord.Embed] = []
+
+    async def fake_send(g, embed):
+        sent_embeds.append(embed)
+
+    bot._send_log_embed = fake_send  # type: ignore[method-assign]
+    bot._find_audit_entry = AsyncMock(return_value=(mod, None))  # type: ignore[method-assign]
+    bot._find_audit_actor = AsyncMock(return_value=mod)  # type: ignore[method-assign]
+
+    async def run_listeners():
+        await bot.on_member_join(member)  # type: ignore[arg-type]
+        await bot.on_bulk_message_delete(msgs)  # type: ignore[arg-type]
+        await bot.on_guild_role_create(SimpleNamespace(guild=guild, id=7, mention="<@&7>"))  # type: ignore[arg-type]
+        m_b = SimpleNamespace(
+            guild=guild, id=42, display_name="Player", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/p.png"),
+            roles=[], nick="Old", timed_out_until=None,
+        )
+        m_a = SimpleNamespace(
+            guild=guild, id=42, display_name="Player", mention="<@42>",
+            display_avatar=SimpleNamespace(url="https://example.com/p.png"),
+            roles=[], nick="New", timed_out_until=None,
+        )
+        await bot.on_member_update(m_b, m_a)  # type: ignore[arg-type]
+
+    asyncio.run(run_listeners())
+    assert [e.title for e in sent_embeds] == [
+        "📥 Участник присоединился",
+        "🧹 Массовое удаление сообщений",
+        "✨ Роль создана",
+        "🏷️ Изменение никнейма",
     ]
