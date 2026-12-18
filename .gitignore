@@ -2,6 +2,7 @@
 .env
 .venv/
 vk_state.json
+stats.db
 
 # Логи и кэш Python
 bot.log

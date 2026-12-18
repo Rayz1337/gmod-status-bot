@@ -35,15 +35,19 @@ from embeds import (
     LOGO_ATTACHMENT_URL,
     PROMO_ATTACHMENT_URL,
     RULES_EMBED_TITLE,
+    STATS_CHART_ATTACHMENT_URL,
     build_live_status_embed,
     build_players_embed,
     build_presence_text,
     build_promo_embed,
     build_rules_notify_embed,
+    build_stats_embed,
     build_status_embed,
     build_vk_post_embed,
 )
 from gmod_query import ServerStatus, fetch_server_status
+from stats_chart import render_online_chart
+from stats_store import get_stats_summary, record_sample
 from vk_feed import fetch_vk_posts, load_last_vk_post_id, save_last_vk_post_id
 
 
@@ -51,6 +55,8 @@ LOG_FILE = BASE_DIR / "bot.log"
 LOGO_PATH = BASE_DIR / "assets" / "logo.png"
 PROMO_IMAGE_PATH = BASE_DIR / "assets" / "promo.jpg"
 VK_STATE_FILE = BASE_DIR / "vk_state.json"
+STATS_DB_FILE = BASE_DIR / "stats.db"
+STATS_SAMPLE_INTERVAL_SECONDS = 300.0
 REFRESH_COOLDOWN_SECONDS = 10.0
 QUERY_CACHE_TTL_SECONDS = 10.0
 
@@ -120,6 +126,71 @@ class PlayersRefreshView(discord.ui.View):
             attachments=attachments,
             view=self,
         )
+
+
+class StatsPeriodView(discord.ui.View):
+    """Persistent period switcher buttons for the `/stats` embed."""
+
+    def __init__(self, bot: GModStatusBot, *, active_hours: int = 24) -> None:
+        super().__init__(timeout=None)
+        self.bot = bot
+        self._apply_active_style(active_hours)
+
+    def _apply_active_style(self, active_hours: int) -> None:
+        mapping = {
+            "gmod:stats:24": 24,
+            "gmod:stats:168": 168,
+            "gmod:stats:720": 720,
+        }
+        for child in self.children:
+            if isinstance(child, discord.ui.Button) and child.custom_id in mapping:
+                child.style = (
+                    discord.ButtonStyle.primary
+                    if mapping[child.custom_id] == active_hours
+                    else discord.ButtonStyle.secondary
+                )
+
+    async def _handle_period(
+        self, interaction: discord.Interaction, period_hours: int
+    ) -> None:
+        await interaction.response.defer()
+        embed, files = await self.bot.build_stats_payload(period_hours)
+        view = StatsPeriodView(self.bot, active_hours=period_hours)
+        await interaction.edit_original_response(
+            embed=embed,
+            attachments=files,
+            view=view,
+        )
+
+    @discord.ui.button(
+        label="24 часа",
+        style=discord.ButtonStyle.primary,
+        custom_id="gmod:stats:24",
+    )
+    async def period_24h(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._handle_period(interaction, 24)
+
+    @discord.ui.button(
+        label="7 дней",
+        style=discord.ButtonStyle.secondary,
+        custom_id="gmod:stats:168",
+    )
+    async def period_7d(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._handle_period(interaction, 168)
+
+    @discord.ui.button(
+        label="30 дней",
+        style=discord.ButtonStyle.secondary,
+        custom_id="gmod:stats:720",
+    )
+    async def period_30d(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._handle_period(interaction, 720)
 
 
 class RulesNotifyView(discord.ui.View):
@@ -201,7 +272,33 @@ class GModStatusBot(commands.Bot):
         self._recent_bans: dict[tuple[int, int], float] = {}
         self._rules_message_checked = False
         self._vk_last_post_id: int | None = load_last_vk_post_id(VK_STATE_FILE)
+        self._last_stats_sample_ts: float = 0.0
         self._register_commands()
+
+    async def build_stats_payload(
+        self, period_hours: int = 24
+    ) -> tuple[discord.Embed, list[discord.File]]:
+        status = await self.query_server(include_players=False)
+        now_ts = int(time.time())
+        await asyncio.to_thread(record_sample, STATS_DB_FILE, status, ts=now_ts)
+        summary = await asyncio.to_thread(
+            get_stats_summary, STATS_DB_FILE, period_hours=period_hours, now_ts=now_ts
+        )
+        chart_buf = await asyncio.to_thread(
+            render_online_chart, summary, logo_path=LOGO_PATH
+        )
+        chart_file = discord.File(chart_buf, filename="stats.png")
+        logo_file, icon_url = _get_logo_file()
+        files = [chart_file]
+        if logo_file is not None:
+            files.append(logo_file)
+        embed = build_stats_embed(
+            status,
+            summary,
+            chart_url=STATS_CHART_ATTACHMENT_URL,
+            icon_url=icon_url,
+        )
+        return embed, files
 
     async def query_server(self, *, include_players: bool = False) -> ServerStatus:
         if not include_players:
@@ -380,9 +477,35 @@ class GModStatusBot(commands.Bot):
                     ephemeral=True,
                 )
 
+        @self.tree.command(
+            name="stats",
+            description="Показать график и статистику онлайна сервера",
+        )
+        @app_commands.rename(period="период")
+        @app_commands.describe(period="Период для графика онлайна")
+        @app_commands.choices(
+            period=[
+                app_commands.Choice(name="24 часа", value=24),
+                app_commands.Choice(name="7 дней", value=168),
+                app_commands.Choice(name="30 дней", value=720),
+            ]
+        )
+        async def stats_cmd(
+            interaction: discord.Interaction,
+            period: app_commands.Choice[int] | None = None,
+        ) -> None:
+            if not await self._ensure_commands_channel(interaction):
+                return
+            await interaction.response.defer()
+            period_hours = period.value if period is not None else 24
+            embed, files = await self.build_stats_payload(period_hours)
+            view = StatsPeriodView(self, active_hours=period_hours)
+            await interaction.followup.send(embed=embed, files=files, view=view)
+
     async def setup_hook(self) -> None:
         self.add_view(PlayersRefreshView(self))
         self.add_view(RulesNotifyView(self))
+        self.add_view(StatsPeriodView(self))
 
         target_guild_ids = list(
             dict.fromkeys(
@@ -831,6 +954,11 @@ class GModStatusBot(commands.Bot):
                 discord_status = discord.Status.online if status.online else discord.Status.dnd
                 await self.change_presence(status=discord_status, activity=activity)
                 self._last_presence_text = presence_text
+
+            now_ts = time.time()
+            if now_ts - self._last_stats_sample_ts >= STATS_SAMPLE_INTERVAL_SECONDS:
+                await asyncio.to_thread(record_sample, STATS_DB_FILE, status, ts=int(now_ts))
+                self._last_stats_sample_ts = now_ts
         except Exception as exc:
             logger.exception("Ошибка в цикле обновления статуса: %s", exc)
 

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import discord
 
 from gmod_query import ServerStatus, clean_server_name, format_duration, format_hms
+from stats_store import StatsSummary
 from vk_feed import VkPost
 
 
@@ -12,6 +13,7 @@ EMBED_COLOR = discord.Color(0xFFA000)
 OFFLINE_COLOR = discord.Color.red()
 LOGO_ATTACHMENT_URL = "attachment://logo.png"
 PROMO_ATTACHMENT_URL = "attachment://promo.jpg"
+STATS_CHART_ATTACHMENT_URL = "attachment://stats.png"
 PROMO_CONNECT_URL = "https://vk.cc/ap7VYk"
 RANK_BADGES = ("🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟")
 MAX_PLAYERS_IN_EMBED = 35
@@ -216,4 +218,78 @@ def build_promo_embed(
         embed.set_footer(text="WayZer Promo • Приятной игры!", icon_url=icon_url)
     else:
         embed.set_footer(text="WayZer Promo • Приятной игры!")
+    return embed
+
+
+def _period_short_label(period_hours: int) -> str:
+    if period_hours >= 24 and period_hours % 24 == 0:
+        days = period_hours // 24
+        if days == 1:
+            return "24ч"
+        return f"{days}д"
+    return f"{period_hours}ч"
+
+
+def _period_full_label(period_hours: int) -> str:
+    if period_hours == 24:
+        return "24 часа"
+    if period_hours == 168:
+        return "7 дней"
+    if period_hours == 720:
+        return "30 дней"
+    return f"{period_hours} ч."
+
+
+def build_stats_embed(
+    status: ServerStatus,
+    summary: StatsSummary,
+    *,
+    chart_url: str | None = STATS_CHART_ATTACHMENT_URL,
+    icon_url: str | None = LOGO_ATTACHMENT_URL,
+) -> discord.Embed:
+    """Build the Discord embed for `/stats` with summary metrics and chart image."""
+    period_short = _period_short_label(summary.period_hours)
+    period_full = _period_full_label(summary.period_hours)
+
+    server_title = (
+        clean_server_name(status.server_name)
+        if status.online
+        else "WayZer's Role Play"
+    )
+    embed = discord.Embed(
+        title=f"📊 Статистика онлайна • {server_title}",
+        color=EMBED_COLOR if status.online else OFFLINE_COLOR,
+        timestamp=discord.utils.utcnow(),
+    )
+
+    now_text = (
+        f"**{status.player_count} / {status.max_players}**"
+        if status.online
+        else "Офлайн"
+    )
+    record_text = (
+        f"**{summary.record_players}** игроков"
+        if summary.record_ts is not None
+        else "—"
+    )
+    map_text = f"`{status.map_name}`" if status.online and status.map_name else "—"
+    uptime_text = f"**{summary.uptime_pct:.1f}%**" if summary.sample_count > 0 else "—"
+    peak_text = f"**{summary.peak_players}** игроков" if summary.sample_count > 0 else "—"
+    avg_text = f"**{summary.avg_players}** игроков" if summary.sample_count > 0 else "—"
+
+    embed.add_field(name="🟢 Сейчас", value=now_text, inline=True)
+    embed.add_field(name=f"🔥 Пик за {period_short}", value=peak_text, inline=True)
+    embed.add_field(name=f"📈 Средний ({period_short})", value=avg_text, inline=True)
+    embed.add_field(name="🏆 Рекорд сервера", value=record_text, inline=True)
+    embed.add_field(name="🗺️ Карта", value=map_text, inline=True)
+    embed.add_field(name=f"⚡ Аптайм ({period_short})", value=uptime_text, inline=True)
+
+    if chart_url:
+        embed.set_image(url=chart_url)
+
+    footer_text = f"WayZer Stats • Период: {period_full}"
+    if icon_url:
+        embed.set_footer(text=footer_text, icon_url=icon_url)
+    else:
+        embed.set_footer(text=footer_text)
     return embed

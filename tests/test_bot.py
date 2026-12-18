@@ -292,7 +292,7 @@ def test_embeds_and_presence_formatting() -> None:
 def test_bot_registers_slash_commands() -> None:
     bot = GModStatusBot(_make_config())
     command_names = {cmd.name for cmd in bot.tree.get_commands()}
-    assert command_names == {"online", "players", "promo"}
+    assert command_names == {"online", "players", "promo", "stats"}
 
 
 def test_upsert_channel_message_creates_then_edits() -> None:
@@ -1116,3 +1116,88 @@ def test_extended_audit_logs_nick_join_leave_bulk_role_create() -> None:
         "✨ Роль создана",
         "🏷️ Изменение никнейма",
     ]
+
+
+def test_stats_store_and_chart_and_embed(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from bot import StatsPeriodView
+    from embeds import STATS_CHART_ATTACHMENT_URL, build_stats_embed
+    from stats_chart import render_online_chart
+    from stats_store import get_stats_summary, record_sample
+
+    db_path = tmp_path / "stats.db"
+    now_ts = 1_750_000_000
+
+    empty_summary = get_stats_summary(db_path, period_hours=24, now_ts=now_ts)
+    assert empty_summary.sample_count == 0
+    assert empty_summary.points == ()
+    assert empty_summary.record_ts is None
+
+    empty_buf = render_online_chart(empty_summary)
+    with Image.open(empty_buf) as img:
+        assert img.format == "PNG"
+        assert img.size == (920, 420)
+
+    samples = [
+        (now_ts - 3600 * 3, True, 12),
+        (now_ts - 3600 * 2, True, 44),
+        (now_ts - 3600 * 1, False, 0),
+        (now_ts - 300, True, 28),
+    ]
+    for ts, online, count in samples:
+        record_sample(
+            db_path,
+            ServerStatus(
+                online=online,
+                address="46.174.54.203:27015",
+                server_name="WayZer's Role Play",
+                player_count=count,
+                max_players=128,
+                map_name="rp_bangclaw",
+            ),
+            ts=ts,
+        )
+
+    summary = get_stats_summary(db_path, period_hours=24, now_ts=now_ts)
+    assert summary.sample_count == 4
+    assert summary.peak_players == 44
+    assert summary.avg_players == 28  # round((12 + 44 + 28) / 3) over online samples
+    assert summary.uptime_pct == 75.0
+    assert summary.record_players == 44
+    assert summary.record_ts == now_ts - 3600 * 2
+
+    chart_buf = render_online_chart(summary)
+    with Image.open(chart_buf) as img:
+        assert img.format == "PNG"
+        assert img.size == (920, 420)
+
+    current_status = ServerStatus(
+        online=True,
+        address="46.174.54.203:27015",
+        server_name="WayZer's Role Play",
+        player_count=28,
+        max_players=128,
+        map_name="rp_bangclaw",
+    )
+    embed = build_stats_embed(current_status, summary, icon_url=None)
+    assert "Статистика онлайна" in (embed.title or "")
+    assert len(embed.fields) == 6
+    assert embed.fields[0].value == "**28 / 128**"
+    assert embed.fields[1].value == "**44** игроков"
+    assert embed.image.url == STATS_CHART_ATTACHMENT_URL
+    assert embed.footer.text == "WayZer Stats • Период: 24 часа"
+
+    async def check_view() -> None:
+        bot = GModStatusBot(_make_config())
+        view = StatsPeriodView(bot, active_hours=168)
+        buttons = [c for c in view.children if isinstance(c, discord.ui.Button)]
+        assert [b.custom_id for b in buttons] == [
+            "gmod:stats:24",
+            "gmod:stats:168",
+            "gmod:stats:720",
+        ]
+        assert buttons[1].style == discord.ButtonStyle.primary
+        assert buttons[0].style == discord.ButtonStyle.secondary
+
+    asyncio.run(check_view())
