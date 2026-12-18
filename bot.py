@@ -897,7 +897,10 @@ class GModStatusBot(commands.Bot):
         channel_id: int,
         cached_message_id: int | None,
         embed: discord.Embed,
-        logo_file: discord.File | None,
+        logo_file: discord.File | None = None,
+        *,
+        files: list[discord.File] | None = None,
+        view: discord.ui.View | None = None,
     ) -> int | None:
         channel = self.get_channel(channel_id)
         if channel is None:
@@ -911,12 +914,14 @@ class GModStatusBot(commands.Bot):
             logger.warning("Канал %s не является текстовым каналом.", channel_id)
             return cached_message_id
 
-        attachments = [logo_file] if logo_file else []
+        attachments = (
+            list(files) if files is not None else ([logo_file] if logo_file else [])
+        )
 
         if cached_message_id is not None:
             try:
                 msg = await channel.fetch_message(cached_message_id)
-                await msg.edit(embed=embed, attachments=attachments, view=None)
+                await msg.edit(embed=embed, attachments=attachments, view=view)
                 return cached_message_id
             except discord.NotFound:
                 cached_message_id = None
@@ -931,13 +936,15 @@ class GModStatusBot(commands.Bot):
                     and msg.author.id == self.user.id
                     and msg.interaction_metadata is None
                 ):
-                    await msg.edit(embed=embed, attachments=attachments, view=None)
+                    await msg.edit(embed=embed, attachments=attachments, view=view)
                     return msg.id
 
-            if logo_file:
-                sent = await channel.send(embed=embed, file=logo_file)
-            else:
-                sent = await channel.send(embed=embed)
+            send_kwargs: dict[str, object] = {"embed": embed}
+            if attachments:
+                send_kwargs["files"] = attachments
+            if view is not None:
+                send_kwargs["view"] = view
+            sent = await channel.send(**send_kwargs)  # type: ignore[arg-type]
             return sent.id
         except discord.DiscordException as exc:
             logger.warning("Ошибка отправки/обновления статуса в канале %s: %s", channel_id, exc)
@@ -976,15 +983,26 @@ class GModStatusBot(commands.Bot):
         if not self.config.live_status_channel_id:
             return
         try:
-            status = await self.query_server(include_players=False)
-            logo_file, icon_url = _get_logo_file()
-            embed = build_live_status_embed(status, icon_url=icon_url)
-            self._live_status_message_id = await self._upsert_channel_message(
-                self.config.live_status_channel_id,
-                self._live_status_message_id,
-                embed,
-                logo_file,
-            )
+            if self.config.enable_stats:
+                embed, files = await self.build_stats_payload(24)
+                view = StatsPeriodView(self, active_hours=24)
+                self._live_status_message_id = await self._upsert_channel_message(
+                    self.config.live_status_channel_id,
+                    self._live_status_message_id,
+                    embed,
+                    files=files,
+                    view=view,
+                )
+            else:
+                status = await self.query_server(include_players=False)
+                logo_file, icon_url = _get_logo_file()
+                embed = build_live_status_embed(status, icon_url=icon_url)
+                self._live_status_message_id = await self._upsert_channel_message(
+                    self.config.live_status_channel_id,
+                    self._live_status_message_id,
+                    embed,
+                    logo_file,
+                )
         except Exception as exc:
             logger.exception("Ошибка в цикле live-статуса: %s", exc)
 
