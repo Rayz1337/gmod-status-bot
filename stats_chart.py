@@ -5,7 +5,7 @@ import math
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 from stats_store import StatsSummary
 
@@ -110,12 +110,6 @@ def render_online_chart(
     scale = 2
     width, height = 920 * scale, 420 * scale
     bg = Image.new("RGBA", (width, height), (22, 23, 28, 255))
-
-    glow_bg = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow_bg)
-    gdraw.ellipse((width * 0.35, -height * 0.4, width * 1.05, height * 0.75), fill=(255, 160, 0, 26))
-    glow_bg = glow_bg.filter(ImageFilter.GaussianBlur(70 * scale))
-    bg = Image.alpha_composite(bg, glow_bg)
 
     draw = ImageDraw.Draw(bg)
     draw.rounded_rectangle(
@@ -227,28 +221,6 @@ def render_online_chart(
     smooth_pts = _catmull_rom_spline(raw_pts, samples_per_seg=14)
     smooth_pts = [(x, min(bottom, max(top, y))) for x, y in smooth_pts]
 
-    # Gradient fill under curve
-    grad = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    grad_px = grad.load()
-    for y in range(int(top), int(bottom) + 1):
-        t = 1.0 - (y - top) / max(1.0, (bottom - top))
-        alpha = int(115 * (t**1.55))
-        for x in range(int(left), int(right) + 1):
-            grad_px[x, y] = (255, 160, 0, alpha)
-
-    poly_mask = Image.new("L", (width, height), 0)
-    poly_pts = [(left, bottom), *smooth_pts, (right, bottom)]
-    ImageDraw.Draw(poly_mask).polygon(poly_pts, fill=255)
-    area_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    area_layer.paste(grad, (0, 0), poly_mask)
-    bg = Image.alpha_composite(bg, area_layer)
-
-    glow_line = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    ImageDraw.Draw(glow_line).line(smooth_pts, fill=(255, 160, 0, 130), width=8 * scale, joint="curve")
-    glow_line = glow_line.filter(ImageFilter.GaussianBlur(5 * scale))
-    bg = Image.alpha_composite(bg, glow_line)
-
-    draw = ImageDraw.Draw(bg)
     draw.line(smooth_pts, fill=(255, 170, 20, 255), width=3 * scale, joint="curve")
 
     peak_idx = max(range(len(points)), key=lambda i: points[i][1])
