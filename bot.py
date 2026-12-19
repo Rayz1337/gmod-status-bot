@@ -65,6 +65,7 @@ VK_STATE_FILE = BASE_DIR / "vk_state.json"
 STATS_DB_FILE = BASE_DIR / "stats.db"
 STATS_SAMPLE_INTERVAL_SECONDS = 300.0
 REFRESH_COOLDOWN_SECONDS = 10.0
+STATS_COOLDOWN_SECONDS = 10.0
 QUERY_CACHE_TTL_SECONDS = 10.0
 
 logging.basicConfig(
@@ -160,6 +161,24 @@ class StatsPeriodView(discord.ui.View):
     async def _handle_period(
         self, interaction: discord.Interaction, period_hours: int
     ) -> None:
+        now = time.monotonic()
+        user_id = interaction.user.id
+        cooldowns = self.bot._stats_cooldowns
+        last_used = cooldowns.get(user_id)
+        if last_used is not None and (now - last_used) < STATS_COOLDOWN_SECONDS:
+            remaining = max(1, math.ceil(STATS_COOLDOWN_SECONDS - (now - last_used)))
+            await interaction.response.send_message(
+                f"⏳ Подождите {remaining} сек. перед следующим переключением графика.",
+                ephemeral=True,
+            )
+            return
+
+        if len(cooldowns) > 200:
+            expired = [k for k, ts in cooldowns.items() if (now - ts) >= STATS_COOLDOWN_SECONDS]
+            for key in expired:
+                del cooldowns[key]
+        cooldowns[user_id] = now
+
         is_ephemeral = bool(interaction.message and interaction.message.flags.ephemeral)
         if is_ephemeral:
             await interaction.response.defer()
@@ -294,6 +313,7 @@ class GModStatusBot(commands.Bot):
         self._staff_roles_synced = False
         self._vk_last_post_id: int | None = load_last_vk_post_id(VK_STATE_FILE)
         self._last_stats_sample_ts: float = 0.0
+        self._stats_cooldowns: dict[int, float] = {}
         self._register_commands()
 
     async def build_stats_payload(

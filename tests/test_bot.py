@@ -1215,9 +1215,11 @@ def test_stats_store_and_chart_and_embed(tmp_path: Path) -> None:
         # Clicking on public message opens an ephemeral response instead of editing it
         bot.build_stats_payload = AsyncMock(return_value=(embed, []))  # type: ignore[method-assign]
         public_interaction = MagicMock()
+        public_interaction.user = SimpleNamespace(id=101)
         public_interaction.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=False))
         public_interaction.response = MagicMock()
         public_interaction.response.defer = AsyncMock()
+        public_interaction.response.send_message = AsyncMock()
         public_interaction.followup = MagicMock()
         public_interaction.followup.send = AsyncMock()
         await view._handle_period(public_interaction, 168)
@@ -1225,8 +1227,16 @@ def test_stats_store_and_chart_and_embed(tmp_path: Path) -> None:
         public_interaction.followup.send.assert_awaited_once()
         assert public_interaction.followup.send.await_args.kwargs["ephemeral"] is True
 
-        # Clicking inside the ephemeral response edits that ephemeral response
+        # Immediate second click by the same user hits cooldown
+        public_interaction.response.defer.reset_mock()
+        await view._handle_period(public_interaction, 720)
+        public_interaction.response.defer.assert_not_awaited()
+        public_interaction.response.send_message.assert_awaited_once()
+        assert "Подождите" in public_interaction.response.send_message.await_args.args[0]
+
+        # Clicking inside the ephemeral response by another user edits that ephemeral response
         ephemeral_interaction = MagicMock()
+        ephemeral_interaction.user = SimpleNamespace(id=202)
         ephemeral_interaction.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
         ephemeral_interaction.response = MagicMock()
         ephemeral_interaction.response.defer = AsyncMock()
