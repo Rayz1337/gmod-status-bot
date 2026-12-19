@@ -1212,6 +1212,29 @@ def test_stats_store_and_chart_and_embed(tmp_path: Path) -> None:
         assert buttons[1].style == discord.ButtonStyle.primary
         assert buttons[0].style == discord.ButtonStyle.secondary
 
+        # Clicking on public message opens an ephemeral response instead of editing it
+        bot.build_stats_payload = AsyncMock(return_value=(embed, []))  # type: ignore[method-assign]
+        public_interaction = MagicMock()
+        public_interaction.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=False))
+        public_interaction.response = MagicMock()
+        public_interaction.response.defer = AsyncMock()
+        public_interaction.followup = MagicMock()
+        public_interaction.followup.send = AsyncMock()
+        await view._handle_period(public_interaction, 168)
+        public_interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+        public_interaction.followup.send.assert_awaited_once()
+        assert public_interaction.followup.send.await_args.kwargs["ephemeral"] is True
+
+        # Clicking inside the ephemeral response edits that ephemeral response
+        ephemeral_interaction = MagicMock()
+        ephemeral_interaction.message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True))
+        ephemeral_interaction.response = MagicMock()
+        ephemeral_interaction.response.defer = AsyncMock()
+        ephemeral_interaction.edit_original_response = AsyncMock()
+        await view._handle_period(ephemeral_interaction, 720)
+        ephemeral_interaction.response.defer.assert_awaited_once_with()
+        ephemeral_interaction.edit_original_response.assert_awaited_once()
+
     asyncio.run(check_view())
 
 

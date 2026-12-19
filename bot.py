@@ -160,13 +160,26 @@ class StatsPeriodView(discord.ui.View):
     async def _handle_period(
         self, interaction: discord.Interaction, period_hours: int
     ) -> None:
-        await interaction.response.defer()
+        is_ephemeral = bool(interaction.message and interaction.message.flags.ephemeral)
+        if is_ephemeral:
+            await interaction.response.defer()
+            embed, files = await self.bot.build_stats_payload(period_hours)
+            view = StatsPeriodView(self.bot, active_hours=period_hours)
+            await interaction.edit_original_response(
+                embed=embed,
+                attachments=files,
+                view=view,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
         embed, files = await self.bot.build_stats_payload(period_hours)
         view = StatsPeriodView(self.bot, active_hours=period_hours)
-        await interaction.edit_original_response(
+        await interaction.followup.send(
             embed=embed,
-            attachments=files,
+            files=files,
             view=view,
+            ephemeral=True,
         )
 
     @discord.ui.button(
